@@ -4,11 +4,15 @@ import os
 import threading
 import time
 import webbrowser
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
-from flask import Flask, render_template
+from fastapi import FastAPI, Form, Request
+from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
 from telethon.errors import PhoneCodeExpiredError, PhoneCodeInvalidError, SessionPasswordNeededError
 
 from core.config import setup_logging
@@ -72,18 +76,19 @@ from web.routes_basic import register_basic_routes
 from web.actions import register_action_routes
 from web.worker import build_status_hook, run_worker_target
 
-
+# ------------------------------------------------------------------ #
+#  Configuration
+# ------------------------------------------------------------------ #
 DB_PATH = Path(os.getenv("DB_PATH", "bot_data.sqlite3"))
 HOST = os.getenv("APP_HOST", "127.0.0.1")
 PORT = int(os.getenv("APP_PORT", "8080"))
 OPEN_BROWSER = os.getenv("OPEN_BROWSER", "1").strip().lower() in {"1", "true", "yes", "on"}
-PREVIEW_LIMIT = 300
+PREVIEW_LIMIT = 10000
 AUTO_CHECK_INTERVAL_SECONDS = int(os.getenv("AUTO_CHECK_INTERVAL_SECONDS", "7200"))
 
-app = Flask(__name__, template_folder="../templates", static_folder="../static")
-setup_logging()
-configure_runtime_paths(DB_PATH)
-
+# ------------------------------------------------------------------ #
+#  Global state
+# ------------------------------------------------------------------ #
 worker_lock = threading.Lock()
 worker_thread: Optional[threading.Thread] = None
 worker_stop_event = threading.Event()
@@ -93,13 +98,15 @@ monitor_thread: Optional[threading.Thread] = None
 monitor_stop_event = threading.Event()
 runtime_state = {"session_name": "", "remember_me": True}
 
-
+# ------------------------------------------------------------------ #
+#  Form helpers (thin wrappers)
+# ------------------------------------------------------------------ #
 def _load_saved_form() -> dict:
     return _load_saved_form_base(DB_PATH)
 
 
-def _form_from_request() -> dict:
-    return _form_from_request_base(DB_PATH)
+def _form_from_request(form_data: dict) -> dict:
+    return _form_from_request_base(DB_PATH, form_data)
 
 
 def _store_settings(settings: Settings) -> None:
@@ -333,97 +340,126 @@ def _start_worker(
     return True, ("Upload-загрузчик запущен" if upload_only else "Загрузчик запущен") + f" ({source})."
 
 
-def _render(form: dict, message: str = "", need_code: bool = False, need_password: bool = False):
-    return render_template(
+def _render_template(
+    request: Request,
+    templates: Jinja2Templates,
+    form: dict,
+    message: str = "",
+    need_code: bool = False,
+    need_password: bool = False,
+):
+    return templates.TemplateResponse(
         "index.html",
-        form=form,
-        status=worker_status,
-        auth_status=auth_status,
-        proxy_status=proxy_status,
-        sftp_status=sftp_status,
-        ftps_status=ftps_status,
-        message=message,
-        need_code=need_code,
-        need_password=need_password,
-        preview=runtime_data.preview_cache,
-        ftps_remote_preview=runtime_data.ftps_remote_preview_cache,
-        ftps_remote_preview_meta=runtime_data.ftps_remote_preview_meta,
-    )
-
-
-def _register_basic_routes() -> None:
-    register_basic_routes(
-        app,
         {
-            "db_path": DB_PATH,
-            "render": _render,
-            "load_saved_form": _load_saved_form,
-            "status_payload": _status_payload,
-            "status_cond": status_cond,
-            "get_status_version": get_status_version,
-            "debug_log_lock": debug_log_lock,
-            "debug_log_buffer": debug_log_buffer,
-            "set_debug_mode": _set_debug_mode,
-            "form_from_request": _form_from_request,
-            "store_enable_periodic_checks": _store_enable_periodic_checks,
-            "build_settings": _build_settings,
-            "store_settings": _store_settings,
-            "upsert_current_channel_preference": _upsert_current_channel_preference,
-            "fetch_preview": _fetch_preview,
-            "fetch_ftps_preview": _fetch_ftps_preview,
-            "get_preview_cache": lambda: runtime_data.preview_cache,
-            "set_preview_cache": lambda value: _set_preview_cache(value),
-            "get_ftps_remote_preview_cache": lambda: runtime_data.ftps_remote_preview_cache,
-            "set_ftps_remote_preview_cache": lambda value: _set_ftps_remote_preview_cache(value),
-            "get_ftps_remote_preview_meta": lambda: runtime_data.ftps_remote_preview_meta,
-            "set_ftps_remote_preview_meta": lambda value: _set_ftps_remote_preview_meta(value),
+            "request": request,
+            "form": form,
+            "status": worker_status,
+            "auth_status": auth_status,
             "proxy_status": proxy_status,
             "sftp_status": sftp_status,
             "ftps_status": ftps_status,
-            "validate_sftp": _validate_sftp,
-            "set_sftp_status": _set_sftp_status,
-            "validate_ftps": _validate_ftps,
-            "set_ftps_status": _set_ftps_status,
-            "audit_ftps_selected_channel": _ftps_audit_selected_channel,
-            "collect_saved_channels_status": _collect_saved_channels_status,
-            "collect_saved_channels_cached": _collect_saved_channels_cached,
-            "safe_int": _safe_int,
-            "resolve_last_downloaded_message_id": _resolve_last_downloaded_message_id,
-            "resolve_effective_last_downloaded_message_id": _resolve_effective_last_downloaded_message_id,
+            "message": message,
+            "need_code": need_code,
+            "need_password": need_password,
+            "preview": runtime_data.preview_cache,
+            "ftps_remote_preview": runtime_data.ftps_remote_preview_cache,
+            "ftps_remote_preview_meta": runtime_data.ftps_remote_preview_meta,
         },
     )
 
 
-_register_basic_routes()
-register_action_routes(
-    app,
-    {
-        "render": _render,
-        "form_from_request": _form_from_request,
-        "build_settings": _build_settings,
-        "store_remember_me": _store_remember_me,
+# ------------------------------------------------------------------ #
+#  Lifespan (startup / shutdown)
+# ------------------------------------------------------------------ #
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    setup_logging()
+    configure_runtime_paths(DB_PATH)
+    _start_monitor_thread()
+    if OPEN_BROWSER:
+        threading.Timer(1.5, lambda: webbrowser.open(f"http://{HOST}:{PORT}")).start()
+    yield
+    # Shutdown
+    worker_stop_event.set()
+    monitor_stop_event.set()
+    with worker_lock:
+        w_loop = worker_loop
+        w_task = worker_main_task
+        if w_loop and w_task and not w_task.done():
+            try:
+                w_loop.call_soon_threadsafe(w_task.cancel)
+            except Exception:
+                pass
+    if worker_thread and worker_thread.is_alive():
+        worker_thread.join(timeout=10)
+    if monitor_thread and monitor_thread.is_alive():
+        monitor_thread.join(timeout=5)
+    if not runtime_state["remember_me"]:
+        _delete_session_files(runtime_state["session_name"])
+
+
+# ------------------------------------------------------------------ #
+#  App instance
+# ------------------------------------------------------------------ #
+app = FastAPI(title="TeleGaParser", lifespan=lifespan)
+
+# Static + templates
+BASE_DIR = Path(__file__).resolve().parent  # src/web/
+PROJECT_DIR = BASE_DIR.parent                # src/
+app.mount("/static", StaticFiles(directory=str(PROJECT_DIR / "static")), name="static")
+templates = Jinja2Templates(directory=str(PROJECT_DIR / "templates"))
+
+
+# ------------------------------------------------------------------ #
+#  Register routes
+# ------------------------------------------------------------------ #
+def _build_deps():
+    """Build dependencies dict for route modules."""
+    return {
+        "db_path": DB_PATH,
+        "templates": templates,
+        "render_template": _render_template,
+        "load_saved_form": _load_saved_form,
+        "status_payload": _status_payload,
+        "status_cond": status_cond,
+        "get_status_version": get_status_version,
+        "debug_log_lock": debug_log_lock,
+        "debug_log_buffer": debug_log_buffer,
+        "set_debug_mode": _set_debug_mode,
         "store_enable_periodic_checks": _store_enable_periodic_checks,
+        "build_settings": _build_settings,
         "store_settings": _store_settings,
         "upsert_current_channel_preference": _upsert_current_channel_preference,
-        "delete_session_files": _delete_session_files,
-        "validate_proxy": _validate_proxy,
-        "validate_sftp": _validate_sftp,
-        "validate_ftps": _validate_ftps,
-        "validate_channel": _validate_channel,
-        "authorize_user": _authorize_user,
         "fetch_preview": _fetch_preview,
+        "fetch_ftps_preview": _fetch_ftps_preview,
+        "get_preview_cache": lambda: runtime_data.preview_cache,
+        "set_preview_cache": lambda value: _set_preview_cache(value),
+        "get_ftps_remote_preview_cache": lambda: runtime_data.ftps_remote_preview_cache,
+        "set_ftps_remote_preview_cache": lambda value: _set_ftps_remote_preview_cache(value),
+        "get_ftps_remote_preview_meta": lambda: runtime_data.ftps_remote_preview_meta,
+        "set_ftps_remote_preview_meta": lambda value: _set_ftps_remote_preview_meta(value),
+        "proxy_status": proxy_status,
+        "sftp_status": sftp_status,
+        "ftps_status": ftps_status,
+        "validate_sftp": _validate_sftp,
+        "set_sftp_status": _set_sftp_status,
+        "validate_ftps": _validate_ftps,
+        "set_ftps_status": _set_ftps_status,
+        "audit_ftps_selected_channel": _ftps_audit_selected_channel,
+        "collect_saved_channels_status": _collect_saved_channels_status,
+        "collect_saved_channels_cached": _collect_saved_channels_cached,
+        "safe_int": _safe_int,
+        "resolve_last_downloaded_message_id": _resolve_last_downloaded_message_id,
+        "resolve_effective_last_downloaded_message_id": _resolve_effective_last_downloaded_message_id,
+        "form_from_request": _form_from_request,
+        "authorize_user": _authorize_user,
+        "validate_channel": _validate_channel,
+        "validate_proxy": _validate_proxy,
         "pick_range_ids": _pick_range_ids,
         "start_worker": _start_worker,
         "set_auth_status": _set_auth_status,
         "set_proxy_status": _set_proxy_status,
-        "set_sftp_status": _set_sftp_status,
-        "set_ftps_status": _set_ftps_status,
-        "set_preview_cache": _set_preview_cache,
-        "set_status": _set_status,
-        "get_preview_cache": lambda: runtime_data.preview_cache,
-        "proxy_status": proxy_status,
-        "sftp_status": sftp_status,
-        "ftps_status": ftps_status,
+        "delete_session_files": _delete_session_files,
         "runtime_state": runtime_state,
         "worker_stop_event": worker_stop_event,
         "monitor_stop_event": monitor_stop_event,
@@ -432,12 +468,51 @@ register_action_routes(
         "get_worker_main_task": lambda: worker_main_task,
         "get_worker_thread": lambda: worker_thread,
         "get_monitor_thread": lambda: monitor_thread,
-    },
-)
+        "set_sftp_status_fn": _set_sftp_status,
+        "set_ftps_status_fn": _set_ftps_status,
+        "set_preview_cache_fn": _set_preview_cache,
+        "set_status_fn": _set_status,
+        "store_remember_me_fn": _store_remember_me,
+        "clear_phone_code_hash_fn": _clear_phone_code_hash,
+        "save_phone_code_hash_fn": _save_phone_code_hash,
+        "load_phone_code_hash_fn": _load_phone_code_hash,
+    }
 
 
+register_basic_routes(app, _build_deps())
+register_action_routes(app, _build_deps())
+
+
+# ------------------------------------------------------------------ #
+#  SSE endpoint
+# ------------------------------------------------------------------ #
+@app.get("/status_stream")
+async def status_stream():
+    import json
+
+    async def _event_stream():
+        last_seen = -1
+        while True:
+            with status_cond:
+                if last_seen == -1:
+                    payload = _status_payload()
+                    last_seen = get_status_version()
+                else:
+                    status_cond.wait(timeout=25)
+                    payload = _status_payload()
+                    last_seen = get_status_version()
+            yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(_event_stream(), media_type="text/event-stream")
+
+
+# ------------------------------------------------------------------ #
+#  __main__  (direct run with uvicorn)
+# ------------------------------------------------------------------ #
 if __name__ == "__main__":
+    import uvicorn
+
     _start_monitor_thread()
     if OPEN_BROWSER:
-        threading.Timer(1.0, lambda: webbrowser.open(f"http://{HOST}:{PORT}")).start()
-    app.run(host=HOST, port=PORT, debug=False, use_reloader=False)
+        threading.Timer(1.5, lambda: webbrowser.open(f"http://{HOST}:{PORT}")).start()
+    uvicorn.run("web_app:app", host=HOST, port=PORT, log_level="info")

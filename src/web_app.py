@@ -6,12 +6,12 @@ from web.app import (
     app,
 )
 
-
 if __name__ == "__main__":
     import threading
     import webbrowser
+    import uvicorn
 
     _start_monitor_thread()
     if OPEN_BROWSER:
-        threading.Timer(1.0, lambda: webbrowser.open(f"http://{HOST}:{PORT}")).start()
-    app.run(host=HOST, port=PORT, debug=False, use_reloader=False)
+        threading.Timer(1.5, lambda: webbrowser.open(f"http://{HOST}:{PORT}")).start()
+    uvicorn.run("web.app:app", host=HOST, port=PORT, log_level="info")

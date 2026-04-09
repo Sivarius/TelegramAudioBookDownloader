@@ -11,7 +11,7 @@ from core.telegram_client import (
 async def fetch_preview(
     settings: Settings,
     db_path,
-    limit: int = 300,
+    limit: int = 10000,
 ) -> tuple[bool, str, list[dict]]:
     client = create_telegram_client(settings)
     await client.connect()

@@ -1,8 +1,31 @@
 import sqlite3
+import time
 from pathlib import Path
 from typing import Optional
 
 from core.models import Settings
+
+# Maximum number of retries when SQLite reports "database is locked"
+_LOCKED_RETRY_MAX = 5
+_LOCKED_RETRY_BACKOFF = 0.05  # seconds, increases exponentially
+
+
+def _locked_retry(fn):
+    """Decorator: retry methods that may hit 'database is locked'."""
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        for attempt in range(_LOCKED_RETRY_MAX):
+            try:
+                return fn(self, *args, **kwargs)
+            except sqlite3.OperationalError as exc:
+                if "database is locked" in str(exc) and attempt < _LOCKED_RETRY_MAX - 1:
+                    backoff = _LOCKED_RETRY_BACKOFF * (2 ** attempt)
+                    time.sleep(backoff)
+                    continue
+                raise
+    return wrapper
 
 
 class AppDatabase:
@@ -13,7 +36,13 @@ class AppDatabase:
         if db_path.exists() and db_path.is_dir():
             db_path = db_path / "bot_data.sqlite3"
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(db_path)
+        self._conn = sqlite3.connect(db_path, timeout=5.0)
+        # Enable WAL mode: allows concurrent readers + single writer without blocking
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        # Busy timeout: SQLite waits up to 5s before returning 'database is locked'
+        self._conn.execute("PRAGMA busy_timeout=5000")
+        # Optimize WAL checkpoints
+        self._conn.execute("PRAGMA wal_autocheckpoint=1000")
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS downloads (
@@ -122,6 +151,7 @@ class AppDatabase:
         row = cur.fetchone()
         return row[0] if row else None
 
+    @_locked_retry
     def set_setting(self, key: str, value: str) -> None:
         self._conn.execute(
             """
@@ -135,6 +165,7 @@ class AppDatabase:
         )
         self._conn.commit()
 
+    @_locked_retry
     def store_settings(self, settings: Settings) -> None:
         self.set_setting("API_ID", str(settings.api_id))
         self.set_setting("API_HASH", settings.api_hash)
@@ -180,6 +211,7 @@ class AppDatabase:
         )
         return cur.fetchone() is not None
 
+    @_locked_retry
     def mark_downloaded(self, channel_id: int, message_id: int, file_path: str) -> None:
         self._conn.execute(
             """
@@ -258,6 +290,7 @@ class AppDatabase:
             )
         return result
 
+    @_locked_retry
     def upsert_local_file_meta(
         self,
         channel_id: int,
@@ -313,6 +346,7 @@ class AppDatabase:
             "updated_at": row[4] or "",
         }
 
+    @_locked_retry
     def delete_local_file_meta(self, channel_id: int, file_path: str) -> None:
         self._conn.execute(
             """
@@ -323,6 +357,7 @@ class AppDatabase:
         )
         self._conn.commit()
 
+    @_locked_retry
     def unmark_downloaded(self, channel_id: int, message_id: int) -> None:
         self._conn.execute(
             "DELETE FROM downloads WHERE channel_id = ? AND message_id = ?",
@@ -330,6 +365,7 @@ class AppDatabase:
         )
         self._conn.commit()
 
+    @_locked_retry
     def mark_remote_uploaded(
         self, channel_id: int, message_id: int, transport: str, remote_path: str = ""
     ) -> None:
@@ -384,6 +420,7 @@ class AppDatabase:
         row = cur.fetchone()
         return int(row[0]) if row and row[0] else 0
 
+    @_locked_retry
     def update_channel_state(
         self,
         channel_id: int,
@@ -453,6 +490,7 @@ class AppDatabase:
             )
         return result
 
+    @_locked_retry
     def ensure_channel_preferences(
         self, channel_id: int, channel_ref: str, channel_title: str
     ) -> None:
@@ -544,6 +582,7 @@ class AppDatabase:
             "updated_at": row[12] or "",
         }
 
+    @_locked_retry
     def upsert_channel_preferences(
         self,
         channel_ref: str,
@@ -591,6 +630,7 @@ class AppDatabase:
         )
         self._conn.commit()
 
+    @_locked_retry
     def update_channel_check_status(
         self,
         channel_ref: str,
@@ -650,6 +690,7 @@ class AppDatabase:
             "download_folder": row[2] or "",
         }
 
+    @_locked_retry
     def delete_channel_data(self, channel_ref: str) -> None:
         ref = (channel_ref or "").strip()
         if not ref:
@@ -676,6 +717,7 @@ class AppDatabase:
             self._conn.execute("DELETE FROM remote_uploads WHERE channel_id = ?", (channel_id,))
         self._conn.commit()
 
+    @_locked_retry
     def replace_remote_listing_cache(
         self,
         channel_ref: str,

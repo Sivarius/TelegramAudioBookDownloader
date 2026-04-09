@@ -1,4 +1,4 @@
-from flask import request
+from fastapi import Request
 
 from web.action_service import (
     handle_authorize,
@@ -10,27 +10,31 @@ from web.action_service import (
 
 
 def register_action_routes(app, deps: dict) -> None:
+
+    async def _get_form(request: Request) -> dict:
+        form = await request.form()
+        return dict(form)
+
     @app.post("/authorize")
-    def authorize():
-        form = deps["form_from_request"]()
-        return handle_authorize(deps, form)
+    async def authorize(request: Request):
+        form = await _get_form(request)
+        return await handle_authorize(deps, form, request, deps["templates"])
 
     @app.post("/start")
-    def start_download():
-        form = deps["form_from_request"]()
-        return handle_start_download(deps, form)
+    async def start_download(request: Request):
+        form = await _get_form(request)
+        return await handle_start_download(deps, form, request, deps["templates"])
 
     @app.post("/start_upload")
-    def start_upload():
-        form = deps["form_from_request"]()
-        return handle_start_upload(deps, form)
+    async def start_upload(request: Request):
+        form = await _get_form(request)
+        return await handle_start_upload(deps, form, request, deps["templates"])
 
     @app.post("/stop_server")
-    def stop_server():
-        shutdown_func = request.environ.get("werkzeug.server.shutdown")
-        return handle_stop_server(deps, shutdown_func)
+    async def stop_server(request: Request):
+        return await handle_stop_server(deps, request)
 
     @app.post("/stop_download")
-    def stop_download():
-        form = deps["form_from_request"]()
-        return handle_stop_download(deps, form)
+    async def stop_download(request: Request):
+        form = await _get_form(request)
+        return await handle_stop_download(deps, form, request, deps["templates"])

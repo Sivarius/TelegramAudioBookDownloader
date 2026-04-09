@@ -1,6 +1,13 @@
       <h2>Предпросмотр аудио</h2>
       <p class="sub">Нумерация используется для выбора диапазона "с / по".</p>
 
+      <div id="preview-pagination-top" class="pagination-bar" style="display:none;">
+        <button type="button" id="preview-prev-page-top" class="pagination-btn" onclick="previewPrevPage()">&laquo;</button>
+        <span id="preview-page-info-top" class="pagination-info"></span>
+        <button type="button" id="preview-next-page-top" class="pagination-btn" onclick="previewNextPage()">&raquo;</button>
+        <span class="pagination-total" id="preview-total-top"></span>
+      </div>
+
       <div class="table-wrap">
         <table>
           <thead>
@@ -16,7 +23,7 @@
           <tbody id="preview-table-body">
             {% if preview %}
               {% for item in preview %}
-              <tr>
+              <tr data-index="{{ item.index }}" data-message-id="{{ item.message_id }}" data-downloaded="{{ 1 if item.downloaded else 0 }}" data-remote-uploaded="{{ 1 if item.remote_uploaded else 0 }}">
                 <td class="mono">{{ item.index }}</td>
                 <td class="mono">{{ item.message_id }}</td>
                 <td>{% if item.downloaded %}<span class="downloaded-ok">✓</span>{% else %}<span class="downloaded-empty">-</span>{% endif %}</td>
@@ -32,6 +39,12 @@
             {% endif %}
           </tbody>
         </table>
+      </div>
+
+      <div id="preview-pagination-bottom" class="pagination-bar" style="display:none;">
+        <button type="button" id="preview-prev-page-bottom" class="pagination-btn" onclick="previewPrevPage()">&laquo;</button>
+        <span id="preview-page-info-bottom" class="pagination-info"></span>
+        <button type="button" id="preview-next-page-bottom" class="pagination-btn" onclick="previewNextPage()">&raquo;</button>
       </div>
 
       <h3 class="section-title">Предпросмотр FTPS каталога</h3>

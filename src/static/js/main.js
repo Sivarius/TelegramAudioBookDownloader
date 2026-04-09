@@ -358,6 +358,79 @@ function bindFormSubmitRouting() {
   });
 }
 
+// ─── Preview Pagination ─────────────────────────────────────────────
+const PREVIEW_PAGE_SIZE = 300;
+let previewCurrentPage = 1;
+
+function getPreviewTotalPages() {
+  const tbody = document.getElementById('preview-table-body');
+  if (!tbody) return 1;
+  const rows = tbody.querySelectorAll('tr[data-index]');
+  return Math.max(1, Math.ceil(rows.length / PREVIEW_PAGE_SIZE));
+}
+
+function getPreviewRows() {
+  const tbody = document.getElementById('preview-table-body');
+  if (!tbody) return [];
+  return Array.from(tbody.querySelectorAll('tr[data-index]'));
+}
+
+function renderPreviewPage() {
+  const rows = getPreviewRows();
+  const totalPages = getPreviewTotalPages();
+  if (totalPages <= 1) {
+    document.getElementById('preview-pagination-top').style.display = 'none';
+    document.getElementById('preview-pagination-bottom').style.display = 'none';
+    rows.forEach(r => r.style.display = '');
+    return;
+  }
+
+  document.getElementById('preview-pagination-top').style.display = '';
+  document.getElementById('preview-pagination-bottom').style.display = '';
+
+  const start = (previewCurrentPage - 1) * PREVIEW_PAGE_SIZE;
+  const end = start + PREVIEW_PAGE_SIZE;
+
+  rows.forEach((row, i) => {
+    row.style.display = (i >= start && i < end) ? '' : 'none';
+  });
+
+  const pageInfo = `Страница ${previewCurrentPage} из ${totalPages}`;
+  ['preview-page-info-top', 'preview-page-info-bottom'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = pageInfo;
+  });
+  const totalEl = document.getElementById('preview-total-top');
+  if (totalEl) totalEl.textContent = `Всего: ${rows.length}`;
+
+  ['preview-prev-page-top', 'preview-prev-page-bottom'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = previewCurrentPage <= 1;
+  });
+  ['preview-next-page-top', 'preview-next-page-bottom'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = previewCurrentPage >= totalPages;
+  });
+}
+
+function previewPrevPage() {
+  if (previewCurrentPage > 1) {
+    previewCurrentPage--;
+    renderPreviewPage();
+  }
+}
+
+function previewNextPage() {
+  if (previewCurrentPage < getPreviewTotalPages()) {
+    previewCurrentPage++;
+    renderPreviewPage();
+  }
+}
+
+// Make pagination functions globally accessible for onclick handlers
+window.previewPrevPage = previewPrevPage;
+window.previewNextPage = previewNextPage;
+
 function init() {
   const themeToggle = byId('theme-toggle');
   if (themeToggle) {
@@ -432,6 +505,7 @@ function init() {
 
   applyDebugColumnsVisibility(!!byId('debug-toggle')?.checked);
   connectStatusStream();
+  renderPreviewPage();
   refreshDebugLogs();
 }
 

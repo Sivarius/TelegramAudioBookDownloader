@@ -11,3 +11,4 @@ bot_data.sqlite3
 *.sqlite3
 .venv/
 .vscode/
+QWEN.md

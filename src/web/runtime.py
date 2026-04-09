@@ -111,9 +111,10 @@ def _setup_debug_log_handler() -> None:
     handler.setLevel(logging.DEBUG)
     handler.setFormatter(logging.Formatter("%(asctime)s | %(levelname)s | %(message)s"))
     root.addHandler(handler)
-    werkzeug_logger = logging.getLogger("werkzeug")
-    if not any(isinstance(f, SuppressDebugLogsAccessFilter) for f in werkzeug_logger.filters):
-        werkzeug_logger.addFilter(SuppressDebugLogsAccessFilter())
+    # Suppress /debug_logs access logs from uvicorn
+    uvicorn_logger = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, SuppressDebugLogsAccessFilter) for f in uvicorn_logger.filters):
+        uvicorn_logger.addFilter(SuppressDebugLogsAccessFilter())
 
 
 def _set_debug_mode(enabled: bool) -> None:

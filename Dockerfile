@@ -13,4 +13,4 @@ RUN mkdir -p /app/data /app/downloads
 
 EXPOSE 8080
 
-CMD ["python", "src/web_app.py"]
+CMD ["uvicorn", "web.app:app", "--host", "0.0.0.0", "--port", "8080", "--log-level", "info"]
