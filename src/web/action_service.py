@@ -137,7 +137,15 @@ async def handle_start_download(deps: dict, form: dict, request: Request, templa
         deps["set_preview_cache"](items if preview_ok else [])
         preview_cache = deps["get_preview_cache"]()
 
+    logging.info(
+        "Start download: preview_cache=%d items, from_index='%s', to_index='%s'",
+        len(preview_cache) if preview_cache else 0,
+        form.get("from_index", ""),
+        form.get("to_index", ""),
+    )
+
     allowed_message_ids = deps["pick_range_ids"](preview_cache, form.get("from_index", ""), form.get("to_index", ""))
+    logging.info("Start download: allowed_message_ids=%s", allowed_message_ids)
     if allowed_message_ids is not None and len(allowed_message_ids) == 0:
         return _render(deps, templates, request, form, "В выбранном диапазоне нет аудио.")
 

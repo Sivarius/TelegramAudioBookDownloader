@@ -1,0 +1,15 @@
+FROM amatsukine/telegram-audiobook-downloader:latest
+
+# Install FastAPI, uvicorn, and python-multipart for form parsing
+RUN pip install --no-cache-dir fastapi uvicorn jinja2 python-multipart
+
+# Replace src directory with updated local files
+COPY src/ /app/src/
+
+WORKDIR /app
+
+ENV PYTHONPATH=/app/src
+
+EXPOSE 8080
+
+CMD ["uvicorn", "web.app:app", "--host", "0.0.0.0", "--port", "8080", "--log-level", "info"]

@@ -28,6 +28,9 @@ async def initial_backfill(
     if limit == 0:
         return
 
+    logging.info("Backfill starting: limit=%s, min_id=%s, allowed_message_ids_count=%s", 
+                 limit, min_id, len(allowed_message_ids) if allowed_message_ids is not None else "unlimited")
+
     if min_id > 0:
         logging.info("Resuming channel from message_id > %s", min_id)
         iterator = client.iter_messages(channel, min_id=min_id, reverse=True, limit=None)
@@ -79,12 +82,19 @@ async def initial_backfill(
             if stop_requested and stop_requested():
                 return
 
+    seen_count = 0
     async for message in iterator:
         if stop_requested and stop_requested():
             logging.info("Backfill interrupted by stop signal.")
             break
+        
         if allowed_message_ids is not None and message.id not in allowed_message_ids:
+            seen_count += 1
             continue
+
+        if status_hook:
+            status_hook({"event": "backfill_candidate", "message_id": message.id})
+        logging.info("Backfill processing message_id=%s", message.id)
 
         task = asyncio.create_task(_process_message(message))
         tasks.add(task)
@@ -103,6 +113,6 @@ async def initial_backfill(
             if isinstance(item, Exception):
                 logging.exception("Backfill task failed: %s", item)
 
-    logging.info("Startup scan complete")
+    logging.info("Startup scan complete: processed=%d, skipped_by_filter=%d", len(tasks), seen_count)
 
 

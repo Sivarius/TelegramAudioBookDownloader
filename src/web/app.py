@@ -348,24 +348,26 @@ def _render_template(
     need_code: bool = False,
     need_password: bool = False,
 ):
-    return templates.TemplateResponse(
-        "index.html",
-        {
-            "request": request,
-            "form": form,
-            "status": worker_status,
-            "auth_status": auth_status,
-            "proxy_status": proxy_status,
-            "sftp_status": sftp_status,
-            "ftps_status": ftps_status,
-            "message": message,
-            "need_code": need_code,
-            "need_password": need_password,
-            "preview": runtime_data.preview_cache,
-            "ftps_remote_preview": runtime_data.ftps_remote_preview_cache,
-            "ftps_remote_preview_meta": runtime_data.ftps_remote_preview_meta,
-        },
-    )
+    context = {
+        "request": request,
+        "form": form,
+        "status": worker_status,
+        "auth_status": auth_status,
+        "proxy_status": proxy_status,
+        "sftp_status": sftp_status,
+        "ftps_status": ftps_status,
+        "message": message,
+        "need_code": need_code,
+        "need_password": need_password,
+        "preview": runtime_data.preview_cache,
+        "ftps_remote_preview": runtime_data.ftps_remote_preview_cache,
+        "ftps_remote_preview_meta": runtime_data.ftps_remote_preview_meta,
+    }
+    # Bypass Jinja2Templates.TemplateResponse cache bug (unhashable dict)
+    template = templates.env.get_template("index.html")
+    html = template.render(**context)
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(content=html)
 
 
 # ------------------------------------------------------------------ #
