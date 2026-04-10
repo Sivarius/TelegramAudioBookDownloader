@@ -81,6 +81,9 @@ ftps_status = {
 
 class InMemoryLogHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
+        # Suppress python-multipart internal debug logs
+        if record.name and record.name.startswith("python_multipart"):
+            return
         try:
             msg = self.format(record)
         except Exception:
@@ -97,10 +100,21 @@ class SuppressDebugLogsAccessFilter(logging.Filter):
         return True
 
 
+class SuppressMultipartLogsFilter(logging.Filter):
+    """Suppress noisy python-multipart internal debug logs."""
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name and record.name.startswith("python_multipart"):
+            return False
+        return True
+
+
 def configure_runtime_paths(db_path: Path) -> None:
     global debug_file_path
     debug_file_path = db_path.parent / "debug.log.txt"
     _setup_debug_log_handler()
+    # Always suppress python-multipart internal debug logs (must run every time)
+    logging.getLogger("python_multipart").setLevel(logging.WARNING)
+    logging.getLogger("python_multipart.multipart").setLevel(logging.WARNING)
 
 
 def _setup_debug_log_handler() -> None:
@@ -115,6 +129,9 @@ def _setup_debug_log_handler() -> None:
     uvicorn_logger = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, SuppressDebugLogsAccessFilter) for f in uvicorn_logger.filters):
         uvicorn_logger.addFilter(SuppressDebugLogsAccessFilter())
+    # Suppress noisy python-multipart internal debug logs
+    logging.getLogger("python_multipart").setLevel(logging.WARNING)
+    logging.getLogger("python_multipart.multipart").setLevel(logging.WARNING)
 
 
 def _set_debug_mode(enabled: bool) -> None:

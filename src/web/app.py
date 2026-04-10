@@ -486,22 +486,29 @@ register_action_routes(app, _build_deps())
 # ------------------------------------------------------------------ #
 #  SSE endpoint
 # ------------------------------------------------------------------ #
+_sse_connections = 0
+
 @app.get("/status_stream")
 async def status_stream():
     import json
+    global _sse_connections
+    _sse_connections += 1
 
     async def _event_stream():
         last_seen = -1
-        while True:
-            with status_cond:
-                if last_seen == -1:
-                    payload = _status_payload()
-                    last_seen = get_status_version()
-                else:
-                    status_cond.wait(timeout=25)
-                    payload = _status_payload()
-                    last_seen = get_status_version()
-            yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        try:
+            while True:
+                payload = _status_payload()
+                current = get_status_version()
+                if last_seen == -1 or current != last_seen:
+                    last_seen = current
+                yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                await asyncio.sleep(1)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            global _sse_connections
+            _sse_connections -= 1
 
     return StreamingResponse(_event_stream(), media_type="text/event-stream")
 

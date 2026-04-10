@@ -5,13 +5,23 @@ async function runFormAction(action) {
   const form = document.querySelector('form');
   if (!form) return;
 
-  const data = new FormData(form);
+  // Use URL-encoded data instead of multipart/form-data
+  // to avoid python-multipart hanging on Python 3.14
+  const formData = new FormData(form);
+  const params = new URLSearchParams();
+  for (const [key, value] of formData.entries()) {
+    params.append(key, value);
+  }
+
   try {
     const response = await fetch(action, {
       method: 'POST',
-      body: data,
+      body: params,
       cache: 'no-store',
-      headers: { 'X-Requested-With': 'fetch' },
+      headers: {
+        'X-Requested-With': 'fetch',
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+      },
     });
 
     const contentType = String(response.headers.get('content-type') || '').toLowerCase();

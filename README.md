@@ -62,6 +62,7 @@ Use this image if you need a self-hosted service to continuously collect audiobo
 - Для высокой скорости загрузки рекомендуется `cryptg` (устанавливается из `requirements.txt`)
 - Для загрузки на SFTP используется `paramiko` (устанавливается из `requirements.txt`)
 - Для загрузки на FTPS используется `aioftp` (устанавливается из `requirements.txt`)
+- Веб-фреймворк: **FastAPI + Uvicorn** (устанавливаются из `requirements.txt`)
 
 ## Быстрый старт (Windows, one-click)
 1. Запустить веб-интерфейс:
