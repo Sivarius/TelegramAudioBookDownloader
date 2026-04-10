@@ -27,6 +27,8 @@ async function runFormAction(action) {
     const contentType = String(response.headers.get('content-type') || '').toLowerCase();
     const text = await response.text();
 
+    console.log('[runFormAction] action:', action, 'status:', response.status, 'contentType:', contentType, 'bodyLength:', text?.length);
+
     if (!contentType.includes('text/html')) {
       const target = byId('result-message');
       if (target) target.textContent = text || '';
@@ -34,23 +36,46 @@ async function runFormAction(action) {
     }
 
     const doc = new DOMParser().parseFromString(text, 'text/html');
-    const map = [
-      ['#result-message', 'result-message'],
-      ['#need-code-hint', 'need-code-hint'],
-      ['#need-password-hint', 'need-password-hint'],
+
+    // Update result-message inside result-banner
+    const srcMsg = doc.querySelector('#result-message');
+    const tgtBanner = byId('result-banner');
+    const tgtMsg = byId('result-message');
+    if (srcMsg && tgtMsg) {
+      tgtMsg.innerHTML = srcMsg.innerHTML;
+      if (tgtBanner) {
+        const hasContent = srcMsg.innerHTML.trim();
+        tgtBanner.classList.toggle('show', !!hasContent);
+      }
+    }
+
+    // Update need-code-hint and need-password-hint banners
+    ['need-code-hint', 'need-password-hint'].forEach(id => {
+      const src = doc.querySelector(`#${id}`);
+      const tgt = byId(id);
+      if (src && tgt) {
+        tgt.innerHTML = src.innerHTML;
+        const banner = tgt.closest('.hint-banner') || tgt;
+        if (banner.classList.contains('hint-banner')) {
+          banner.classList.toggle('show', !!src.innerHTML.trim());
+        }
+      }
+    });
+
+    // Update preview tables
+    const previewMap = [
       ['#preview-table-body', 'preview-table-body'],
       ['#remote-preview-table-body', 'remote-preview-table-body'],
       ['#remote-preview-meta', 'remote-preview-meta'],
     ];
-
-    map.forEach(([srcSelector, targetId]) => {
+    previewMap.forEach(([srcSelector, targetId]) => {
       const src = doc.querySelector(srcSelector);
       const target = byId(targetId);
       if (src && target) target.innerHTML = src.innerHTML;
     });
-
     await refreshDebugLogs();
   } catch (error) {
+    console.error('[runFormAction] error:', error);
     const target = byId('result-message');
     if (target) target.textContent = `Результат: ошибка запроса (${error})`;
   }

@@ -149,29 +149,29 @@ def _build_settings(form: dict, require_channel: bool = True) -> Settings:
     if download_concurrency < 1:
         download_concurrency = 1
 
-    if form["use_mtproxy"] and not form["mtproxy_link"]:
+    if form.get("use_mtproxy") and not form.get("mtproxy_link"):
         raise ValueError("Включен MTProxy, но строка прокси пустая.")
 
-    sftp_port = _safe_int(form["sftp_port"], 22)
+    sftp_port = _safe_int(form.get("sftp_port"), 22)
     if sftp_port <= 0:
         sftp_port = 22
-    if form["use_sftp"] and (not form["sftp_host"] or not form["sftp_username"]):
+    if form.get("use_sftp") and (not form.get("sftp_host") or not form.get("sftp_username")):
         raise ValueError("Для SFTP заполните host и username.")
 
-    ftps_port = _safe_int(form["ftps_port"], 21)
+    ftps_port = _safe_int(form.get("ftps_port"), 21)
     if ftps_port <= 0:
         ftps_port = 21
-    ftps_encoding = form["ftps_encoding"] if form["ftps_encoding"] in {"auto", "utf-8", "cp1251", "latin-1"} else "auto"
-    ftps_security_mode = form["ftps_security_mode"] if form["ftps_security_mode"] in {"explicit", "implicit"} else "explicit"
-    ftps_upload_concurrency = _safe_int(form["ftps_upload_concurrency"], 2)
+    ftps_encoding = form.get("ftps_encoding") if form.get("ftps_encoding") in {"auto", "utf-8", "cp1251", "latin-1"} else "auto"
+    ftps_security_mode = form.get("ftps_security_mode") if form.get("ftps_security_mode") in {"explicit", "implicit"} else "explicit"
+    ftps_upload_concurrency = _safe_int(form.get("ftps_upload_concurrency"), 2)
     if ftps_upload_concurrency < 1:
         ftps_upload_concurrency = 1
-    if form["use_ftps"] and (not form["ftps_host"] or not form["ftps_username"]):
+    if form.get("use_ftps") and (not form.get("ftps_host") or not form.get("ftps_username")):
         raise ValueError("Для FTPS заполните host и username.")
-    if form["use_sftp"] and form["use_ftps"]:
+    if form.get("use_sftp") and form.get("use_ftps"):
         raise ValueError("Одновременно можно включить только один протокол: SFTP или FTPS.")
-    ftps_passive_mode = bool(form["ftps_passive_mode"])
-    if form["use_ftps"] and not ftps_passive_mode:
+    ftps_passive_mode = bool(form.get("ftps_passive_mode"))
+    if form.get("use_ftps") and not ftps_passive_mode:
         # Active mode is not supported by current aioftp flow.
         ftps_passive_mode = True
 
@@ -180,32 +180,32 @@ def _build_settings(form: dict, require_channel: bool = True) -> Settings:
         api_hash=form["api_hash"],
         phone=form["phone"],
         channel=form["channel_id"] or "_",
-        download_dir=Path(form["download_dir"] or "downloads").expanduser().resolve(),
-        session_name=form["session_name"],
+        download_dir=Path(form.get("download_dir") or "downloads").expanduser().resolve(),
+        session_name=form.get("session_name"),
         startup_scan_limit=scan_limit,
         download_concurrency=download_concurrency,
-        use_mtproxy=bool(form["use_mtproxy"]),
-        mtproxy_link=form["mtproxy_link"],
-        use_sftp=bool(form["use_sftp"]),
-        sftp_host=form["sftp_host"],
+        use_mtproxy=bool(form.get("use_mtproxy")),
+        mtproxy_link=form.get("mtproxy_link"),
+        use_sftp=bool(form.get("use_sftp")),
+        sftp_host=form.get("sftp_host"),
         sftp_port=sftp_port,
-        sftp_username=form["sftp_username"],
-        sftp_password=form["sftp_password"],
-        sftp_remote_dir=form["sftp_remote_dir"] or "/uploads",
-        cleanup_local_after_sftp=bool(form["cleanup_local_after_sftp"]),
-        use_ftps=bool(form["use_ftps"]),
-        ftps_host=form["ftps_host"],
+        sftp_username=form.get("sftp_username"),
+        sftp_password=form.get("sftp_password"),
+        sftp_remote_dir=form.get("sftp_remote_dir") or "/uploads",
+        cleanup_local_after_sftp=bool(form.get("cleanup_local_after_sftp")),
+        use_ftps=bool(form.get("use_ftps")),
+        ftps_host=form.get("ftps_host"),
         ftps_port=ftps_port,
-        ftps_username=form["ftps_username"],
-        ftps_password=form["ftps_password"],
-        ftps_remote_dir=form["ftps_remote_dir"] or "/uploads",
+        ftps_username=form.get("ftps_username"),
+        ftps_password=form.get("ftps_password"),
+        ftps_remote_dir=form.get("ftps_remote_dir") or "/uploads",
         ftps_encoding=ftps_encoding,
-        ftps_verify_tls=bool(form["ftps_verify_tls"]),
+        ftps_verify_tls=bool(form.get("ftps_verify_tls")),
         ftps_passive_mode=ftps_passive_mode,
         ftps_security_mode=ftps_security_mode,
         ftps_upload_concurrency=ftps_upload_concurrency,
-        cleanup_local_after_ftps=bool(form["cleanup_local_after_ftps"]),
-        ftps_verify_hash=bool(form["ftps_verify_hash"]),
+        cleanup_local_after_ftps=bool(form.get("cleanup_local_after_ftps")),
+        ftps_verify_hash=bool(form.get("ftps_verify_hash")),
     )
 
 
