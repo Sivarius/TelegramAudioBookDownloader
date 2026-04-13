@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import posixpath
 from pathlib import PurePosixPath
@@ -12,6 +13,7 @@ def upload_file_if_needed(
     verify_hash: bool = False,
     force_upload: bool = False,
 ) -> tuple[bool, str]:
+    logging.info("FTPS upload_file_if_needed called: %s", local_file_path)
     if not sync.enabled:
         return False, "FTPS выключен."
     if not sync._client:
@@ -74,6 +76,8 @@ async def upload_file_if_needed_async(
     uploaded = False
     reuploaded = False
 
+    logging.info("FTPS upload_file_if_needed_async: local=%s remote=%s", local_file_path, remote_path)
+
     remote_name = sync._resolve_remote_name_from_listing(file_name) or file_name
     remote_path = posixpath.join(sync._remote_channel_dir, remote_name)
 
@@ -100,6 +104,7 @@ async def upload_file_if_needed_async(
             remote_exists = False
 
     if remote_exists and not force_upload:
+        logging.info("FTPS: remote file already exists: %s, skipping upload", remote_path)
         manifest_ok, manifest_remote_path = sync._manifest_match_locked(
             local_file_path,
             verify_hash=verify_hash,
@@ -142,38 +147,25 @@ async def upload_file_if_needed_async(
         total_size = os.path.getsize(local_file_path)
         sent_bytes = 0
         used_ftplib_fallback = False
+        logging.info("FTPS upload starting: local=%s remote=%s size=%d", 
+                     local_file_path, remote_path, total_size)
+        # Use ftplib fallback directly to avoid aioftp EPSV hang
         try:
-            with open(local_file_path, "rb") as file_obj:
-                async with sync._client.upload_stream(PurePosixPath(remote_path), offset=0) as stream:
-                    while True:
-                        chunk = file_obj.read(1024 * 256)
-                        if not chunk:
-                            break
-                        await stream.write(chunk)
-                        sent_bytes += len(chunk)
-                        if progress_callback:
-                            progress_callback(min(sent_bytes, total_size), total_size)
-            if progress_callback:
-                progress_callback(total_size, total_size)
-        except Exception as exc:
-            if not _is_control_desync_error(exc):
-                raise
-            try:
-                await asyncio.wait_for(
-                    asyncio.to_thread(
-                        _upload_via_ftplib_sync,
-                        sync,
-                        local_file_path,
-                        remote_path,
-                        progress_callback,
-                        total_size,
-                    ),
-                    timeout=max(sync._timeout_seconds() * 4, 120),
-                )
-            except asyncio.TimeoutError as timeout_exc:
-                sync._close_ftplib_client()
-                raise TimeoutError("FTPS ftplib fallback upload timed out") from timeout_exc
+            await asyncio.wait_for(
+                asyncio.to_thread(
+                    _upload_via_ftplib_sync,
+                    sync,
+                    local_file_path,
+                    remote_path,
+                    progress_callback,
+                    total_size,
+                ),
+                timeout=max(sync._timeout_seconds() * 4, 120),
+            )
             used_ftplib_fallback = True
+        except asyncio.TimeoutError as timeout_exc:
+            sync._close_ftplib_client()
+            raise TimeoutError("FTPS ftplib fallback upload timed out") from timeout_exc
         if used_ftplib_fallback and progress_callback:
             progress_callback(total_size, total_size)
         sync._remote_file_names.add(file_name)
@@ -218,6 +210,7 @@ async def upload_file_if_needed_async(
             f"remote_hash={remote_hash_dbg[:12] if remote_hash_dbg else ''}"
         )
     reason = "reuploaded" if reuploaded else ("uploaded" if uploaded else "already_exists")
+    logging.info("FTPS upload completed: uploaded=%s reason=%s", uploaded, reason)
     local_hash_final = ""
     if sync.settings.ftps_verify_hash and verify_hash:
         local_hash_final = sync._sha256_local(local_file_path)

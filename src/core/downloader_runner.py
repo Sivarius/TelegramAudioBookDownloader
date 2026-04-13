@@ -92,6 +92,12 @@ async def run_downloader(
             ),
         )
 
+        if status_hook:
+            status_hook({
+                "event": "backfill_complete",
+                "message": "Initial scan complete. Waiting for new audio files in live mode.",
+            })
+
         if not live_mode:
             if defer_ftps_batch_upload:
                 if status_hook:

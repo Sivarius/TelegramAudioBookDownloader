@@ -160,6 +160,14 @@ def build_status_hook(
                 progress_percent=100,
                 message=f"Скачан message_id={message_id}",
             )
+        elif event == "backfill_complete":
+            set_status(
+                message=str(payload.get("message", "Initial scan complete.")),
+                progress_percent=0,
+                progress_received=0,
+                progress_total=0,
+                current_message_id="",
+            )
         elif event == "failed":
             _update_progress_item(message_id, state="failed")
             progress_runtime.pop(message_id, None)

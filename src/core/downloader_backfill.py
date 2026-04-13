@@ -34,6 +34,10 @@ async def initial_backfill(
     if min_id > 0:
         logging.info("Resuming channel from message_id > %s", min_id)
         iterator = client.iter_messages(channel, min_id=min_id, reverse=True, limit=None)
+    elif allowed_message_ids is not None:
+        # When user selected specific message IDs, scan all messages to find them
+        logging.info("Startup scan: reading all messages (filtered selection)")
+        iterator = client.iter_messages(channel, limit=None, reverse=True)
     else:
         logging.info("Startup scan: reading last %s messages...", limit)
         iterator = client.iter_messages(channel, limit=limit, reverse=True)

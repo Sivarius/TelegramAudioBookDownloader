@@ -109,6 +109,8 @@ async def download_if_needed(
             last_file_path=str(file_path),
         )
         logging.info("Downloaded message_id=%s to %s", message.id, file_path)
+        logging.info("Checking remote sync: remote_sync=%s, enabled=%s", 
+                     remote_sync is not None, getattr(remote_sync, "enabled", False) if remote_sync else False)
         if remote_sync and getattr(remote_sync, "enabled", False):
             try:
                 if status_hook:
@@ -145,6 +147,8 @@ async def download_if_needed(
                         and str(getattr(remote_sync, "name", "")).upper() != "FTPS"
                     ),
                 )
+                logging.info("FTPS upload result for message_id=%s: uploaded=%s info=%s", 
+                            message.id, uploaded, sftp_info)
                 transport = str(getattr(remote_sync, "name", "REMOTE"))
                 remote_path = ""
                 marker = "remote="
