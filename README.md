@@ -1,212 +1,93 @@
-# TeleGaParser
+# telegram-audiobook-downloader
 
-Python-скрипт для отслеживания публичного Telegram-канала через **user API** (Telethon) и автоматического скачивания новых аудио-файлов.
 
-Проект создан при помощи **Visual Studio Code + Codex + Context7**.
 
-## Docker Hub Overview (EN/RU)
-Repository: `amatsukine/telegram-audiobook-downloader`
+## Getting started
 
-Short description (EN, <=100 chars):
-`Telegram user-API audiobook channel downloader with web UI, MTProxy, and optional SFTP/FTPS upload.`
+To make it easy for you to get started with GitLab, here's a list of recommended next steps.
 
-Короткое описание (RU, <=100 chars):
-`Загрузчик аудиокниг из Telegram-каналов через user API с веб UI, MTProxy и SFTP/FTPS.`
+Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
 
-Full description (EN):
-`TelegramAudioBookDownloader` is a web-based service that connects to Telegram via **user API (Telethon)**, monitors audiobook channels, downloads audio chapters, and can optionally upload files to SFTP or FTPS.
+## Add your files
 
-Key features:
-- Telegram authorization with saved session (`remember me`)
-- Channel preview with chapter indexing
-- Parallel downloads with live per-file progress (SSE)
-- Resume-safe downloads via `.part` files and integrity checks
-- MTProxy support via a single proxy link field
-- Channel history with periodic checks and auto-download rules
-- Optional SFTP/FTPS upload with remote duplicate check and hash/size verification
-- SQLite state tracking per channel (resume from last downloaded chapter)
-- Docker/Docker Compose ready
+* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
+* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
 
-Use this image if you need a self-hosted service to continuously collect audiobook chapters from Telegram channels and optionally mirror them to SFTP/FTPS.
-
-Полное описание (RU):
-`TelegramAudioBookDownloader` - веб-сервис, который подключается к Telegram через **user API (Telethon)**, отслеживает каналы с аудиокнигами, скачивает главы и при необходимости загружает их на SFTP или FTPS.
-
-Основные возможности:
-- Авторизация Telegram с сохранением сессии (`запомнить меня`)
-- Предпросмотр канала с нумерацией глав
-- Параллельные загрузки и live-прогресс по каждому файлу (SSE)
-- Безопасная докачка через `.part` и проверки целостности
-- Поддержка MTProxy через одно поле-ссылку
-- История каналов, периодические проверки и правила автозагрузки
-- Опциональная загрузка на SFTP/FTPS с проверкой дублей и сверкой hash/размера
-- Хранение состояния в SQLite по каждому каналу (продолжение с последней главы)
-- Готовность к запуску в Docker/Docker Compose
-
-Используйте этот образ, если нужен self-hosted сервис для постоянного сбора глав аудиокниг из Telegram-каналов и опционального зеркалирования на SFTP/FTPS.
-
-## Что делает
-- Подключается как пользователь Telegram (не bot API)
-- Следит за указанным публичным каналом
-- Скачивает новые аудио из новых постов
-- При старте может догонять последние N сообщений
-- Не скачивает уже обработанные сообщения (SQLite-реестр)
-- Сохраняет рабочие настройки в `bot_data.sqlite3`
-- При каждом запуске спрашивает путь для сохранения аудио
-- Автоматически создаёт подпапку по названию канала внутри указанного пути
-- Хранит прогресс по каждому `channel_id` и продолжает со следующего файла
-
-## Требования
-- Python 3.10+
-- Telegram API credentials (`api_id`, `api_hash`) с https://my.telegram.org
-- Для высокой скорости загрузки рекомендуется `cryptg` (устанавливается из `requirements.txt`)
-- Для загрузки на SFTP используется `paramiko` (устанавливается из `requirements.txt`)
-- Для загрузки на FTPS используется `aioftp` (устанавливается из `requirements.txt`)
-- Веб-фреймворк: **FastAPI + Uvicorn** (устанавливаются из `requirements.txt`)
-
-## Быстрый старт (Windows, one-click)
-1. Запустить веб-интерфейс:
-   ```bash
-   start_web_ui.bat
-   ```
-2. Скрипт автоматически:
-   - проверит Python в PATH;
-   - создаст `.venv` при отсутствии;
-   - обновит `pip`;
-   - установит/обновит зависимости из `requirements.txt`;
-   - создаст `.env` из `.env.example` (если `.env` отсутствует);
-   - запустит веб-интерфейс.
-3. В веб-форме заполнить:
-   - `API_ID`
-   - `API_HASH`
-   - `PHONE` (в международном формате)
-   - `CHANNEL_ID` (например `@my_books_channel` или `-1001234567890`)
-
-При первом запуске Telethon попросит код подтверждения из Telegram через форму в веб-интерфейсе.
-
-Альтернативно, только установка/обновление зависимостей:
-```bash
-install_dependencies.bat
+```
+cd existing_repo
+git remote add origin https://gitlab.irkis.ru/sbliznyakov/telegram-audiobook-downloader.git
+git branch -M main
+git push -uf origin main
 ```
 
-## Docker Compose
-1. `.env` не обязателен: `docker-compose.yml` имеет безопасные дефолты и стартует без него.
-2. Прод-образ в Docker Hub: `amatsukine/telegram-audiobook-downloader:latest`.
-3. Основной (рекомендуемый) запуск из готового образа:
-   ```bash
-   docker compose up -d
-   ```
-4. Локальная пересборка образа из исходников (если нужно проверить локальные изменения):
-   ```bash
-   docker compose -f docker-compose.prod.yml up -d --build
-   ```
-   Каталог `./data` и файл БД будут созданы автоматически.
-5. Открыть:
-   - `http://127.0.0.1:8080` (или порт из `APP_HTTP_PORT`)
+## Integrate with your tools
 
-Остановка:
-```bash
-docker compose down
-# или для prod:
-docker compose -f docker-compose.prod.yml down
-```
+* [Set up project integrations](https://gitlab.irkis.ru/sbliznyakov/telegram-audiobook-downloader/-/settings/integrations)
 
-## Веб-интерфейс
-- Запуск: `start_web_ui.bat`
-- При старте автоматически открывается страница `http://127.0.0.1:8080`
-- В форме указываются:
-  - `API_ID`, `API_HASH`, `PHONE`
-  - `CHANNEL_ID`
-  - путь сохранения аудио
-- Кнопка `Авторизоваться`:
-  - запоминает учетную запись через Telethon session
-  - при необходимости запрашивает код из Telegram/2FA пароль
-- Кнопка `Обновить предпросмотр`:
-  - показывает найденные в канале аудио справа с нумерацией
-- Поля `С индекса` / `По индекс`:
-  - позволяют выбрать диапазон аудио для начального скачивания
-  - чекбокс `Скачать новые` автоматически подбирает диапазон новых глав и блокирует ручной ввод
-- `Потоков загрузки`:
-  - количество одновременных скачиваний (по умолчанию `3`)
-  - при `FloodWait` бот автоматически снижает параллельность
-- `Использовать mtproxy`:
-  - включает одно поле для строки вида `server=...&port=...&secret=...`
-  - бот сам разбирает строку на host/port/secret
-- `Загружать на SFTP`:
-  - после скачивания локальной главы загружает её в удалённый каталог
-  - перед загрузкой сверяется с файлами на SFTP и не грузит повторы
-  - после загрузки проверяет совпадение размера и SHA-256 хэша
-  - есть отдельная кнопка `Проверить SFTP`
-- `Загружать на FTPS`:
-  - после скачивания локальной главы загружает её в удалённый каталог
-  - перед загрузкой сверяется с файлами на FTPS и не грузит повторы
-  - после загрузки проверяет совпадение размера и SHA-256 хэша
-  - есть отдельная кнопка `Проверить FTPS`
-- `История каналов`:
-  - показывает ранее использованные `channel_id` с названием канала
-  - отображает статус наличия новых аудио для быстрого переключения
-  - содержит чекбоксы:
-    - `Проверять наличие новых глав`
-    - `Включить автозагрузку`
-    - `Включить автозагрузку на SFTP`
-    - `Включить автозагрузку на FTPS`
-    - `Очистка локального после SFTP`
-  - сервис проверяет каналы по расписанию (по умолчанию раз в 2 часа)
-  - фоновая периодическая проверка выключена по умолчанию и включается чекбоксом `Периодически проверять новые главы`
-  - если в этот момент идёт активное скачивание, фоновая проверка откладывается (чтобы не блокировать Telethon session)
-- `Запомнить меня`:
-  - сохраняет сессию Telethon и не требует повторной авторизации
-- Кнопка `Стоп сервер`:
-  - безопасно останавливает загрузчик и затем веб-сервер
-- Кнопка `Прервать загрузку`:
-  - останавливает только текущую загрузку, не выключая веб-интерфейс
-- Чекбокс `Дебаг`:
-  - открывает встроенную консоль внизу страницы
-  - показывает live-логи приложения для диагностики ошибок
-  - при включении сохраняет расширенный лог в файл `data/debug.log.txt` (или `/app/data/debug.log.txt` в Docker)
-- Кнопка `Начать скачивание`:
-  - проверяет доступ к каналу
-  - запускает скачивание в фоне
-  - статус скачивания обновляется автоматически на странице (SSE)
-  - отображается прогресс по каждому файлу при параллельной загрузке
-  - при обрыве/аварийной остановке недокачанные файлы автоматически перекачиваются при следующем запуске
-  - загрузка ведётся через `.part` и завершается атомарной заменой файла после проверки размера
-  - при включённом SFTP параллельно показывает счётчики загрузки на SFTP
-- Действия формы (`Авторизоваться`, `Проверить SFTP/FTPS`, `Обновить предпросмотр`, `Старт/Стоп`) выполняются через `fetch` без перезагрузки страницы и без перехода по URL
+## Collaborate with your team
 
-## Переменные окружения
-- `API_ID` - числовой ID приложения
-- `API_HASH` - hash приложения
-- `PHONE` - номер пользователя
-- `CHANNEL_ID` - username или числовой ID канала
-- `DOWNLOAD_DIR` - директория для файлов (по умолчанию `downloads`)
-- `SESSION_NAME` - имя файла сессии Telethon (по умолчанию `user_session`)
-- `STARTUP_SCAN_LIMIT` - сколько последних сообщений проверять при старте (по умолчанию `200`, `0` отключает догон)
-- `DOWNLOAD_CONCURRENCY` - сколько файлов скачивать параллельно (по умолчанию `3`)
-- `USE_MTPROXY` - `1` или `0`
-- `MTPROXY_LINK` - строка `server=...&port=...&secret=...`
-- `USE_SFTP` - `1` или `0`
-- `SFTP_HOST` - адрес SFTP сервера
-- `SFTP_PORT` - порт SFTP (по умолчанию `22`)
-- `SFTP_USERNAME` - логин
-- `SFTP_PASSWORD` - пароль
-- `SFTP_REMOTE_DIR` - базовый удаленный каталог для книг
-- `CLEANUP_LOCAL_AFTER_SFTP` - `1` или `0`, удалять локальный файл после подтверждённой SFTP загрузки
-- `USE_FTPS` - `1` или `0`
-- `FTPS_HOST` - адрес FTPS сервера
-- `FTPS_PORT` - порт FTPS (по умолчанию `21`)
-- `FTPS_USERNAME` - логин
-- `FTPS_PASSWORD` - пароль
-- `FTPS_REMOTE_DIR` - базовый удаленный каталог для книг
-- `FTPS_ENCODING` - кодировка имен файлов/путей на FTPS (`auto`, `utf-8`, `cp1251`, `latin-1`)
-- `FTPS_VERIFY_TLS` - проверять TLS-сертификат сервера (`1`/`0`, по умолчанию `1`)
-- `FTPS_PASSIVE_MODE` - пассивный режим передачи (`1`/`0`, по умолчанию `1`)
-- `FTPS_SECURITY_MODE` - режим безопасности FTPS: `explicit` или `implicit` (по умолчанию `explicit`)
-- `FTPS_UPLOAD_CONCURRENCY` - количество параллельных upload-потоков для кнопки "Начать загрузку" (по умолчанию `2`)
-- `CLEANUP_LOCAL_AFTER_FTPS` - `1` или `0`, удалять локальный файл после подтверждённой FTPS загрузки
-- `AUTO_CHECK_INTERVAL_SECONDS` - интервал проверки каналов для автозадач (по умолчанию `7200`)
+* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
+* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
+* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
+* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
+* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
 
-## Примечания
-- Скрипт рассчитан на публичный канал, куда нельзя добавить бота.
-- Для приватных каналов пользователь должен иметь доступ к каналу в своем аккаунте.
-- База `bot_data.sqlite3` хранит состояние канала, включая последний скачанный файл.
+## Test and Deploy
+
+Use the built-in continuous integration in GitLab.
+
+* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
+* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
+* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
+* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
+* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+
+***
+
+# Editing this README
+
+When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+
+## Suggestions for a good README
+
+Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+
+## Name
+Choose a self-explaining name for your project.
+
+## Description
+Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+
+## Badges
+On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+
+## Visuals
+Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+
+## Installation
+Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+
+## Usage
+Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+
+## Support
+Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+
+## Roadmap
+If you have ideas for releases in the future, it is a good idea to list them in the README.
+
+## Contributing
+State if you are open to contributions and what your requirements are for accepting them.
+
+For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+
+You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+
+## Authors and acknowledgment
+Show your appreciation to those who have contributed to the project.
+
+## License
+For open source projects, say how it is licensed.
+
+## Project status
+If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
