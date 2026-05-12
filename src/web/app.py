@@ -1,20 +1,22 @@
 import asyncio
 import logging
 import os
+import sqlite3
 import threading
 import time
 import webbrowser
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Generator, Optional
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from telethon.errors import PhoneCodeExpiredError, PhoneCodeInvalidError, SessionPasswordNeededError
 
 from core.config import setup_logging
+from core.db import AppDatabase
 from core.models import Settings
 from core.telegram_client import create_telegram_client, resolve_channel_entity
 from web.ops.ftps_ops import fetch_ftps_preview, ftps_audit_selected_channel
@@ -86,6 +88,18 @@ PORT = int(os.getenv("APP_PORT", "8080"))
 OPEN_BROWSER = os.getenv("OPEN_BROWSER", "1").strip().lower() in {"1", "true", "yes", "on"}
 PREVIEW_LIMIT = 10000
 AUTO_CHECK_INTERVAL_SECONDS = int(os.getenv("AUTO_CHECK_INTERVAL_SECONDS", "7200"))
+
+# ------------------------------------------------------------------ #
+#  FastAPI dependency: database per request
+# ------------------------------------------------------------------ #
+def get_db() -\u003e Generator[AppDatabase, None, None]:
+    """Yield an open AppDatabase; auto-closes on teardown."""
+    db = AppDatabase(DB_PATH)
+    try:
+        yield db
+    finally:
+        db.close()
+
 
 # ------------------------------------------------------------------ #
 #  Global state

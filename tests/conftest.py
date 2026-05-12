@@ -1,6 +1,8 @@
 """Pytest fixtures for DevTGParser integration tests."""
 
+import asyncio
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -43,15 +45,14 @@ def web_client(test_db_path: Path, monkeypatch):
     """Yield a FastAPI TestClient with external I/O mocked out."""
     monkeypatch.setenv("DB_PATH", str(test_db_path))
 
-    # Only purge app-specific modules; leave web.runtime intact for other tests
+    # Purge previously imported app modules to pick up fresh mocks.
     for mod_name in list(sys.modules.keys()):
         if mod_name in ("web", "web.app", "web.ops.telegram_ops", "web.ops.ftps_ops", "web.channels") or mod_name.startswith("web.ops."):
             sys.modules.pop(mod_name, None)
 
-    import web.app as web_app_module
-    web_app_module.DB_PATH = test_db_path
-
     patches = []
+
+    # ── Pre-import: patch everything before web.app imports it ──────
     pre_import = [
         patch("core.telegram_client.create_telegram_client", return_value=MagicMock()),
         patch("core.telegram_client.resolve_channel_entity", new_callable=AsyncMock),
@@ -67,6 +68,12 @@ def web_client(test_db_path: Path, monkeypatch):
         p.start()
         patches.append(p)
 
+    # ── Now import web.app (picks up mocked dependencies) ──────────
+    import web.app as web_app_module
+
+    web_app_module.DB_PATH = test_db_path
+
+    # ── Post-import: patch app-level wrappers if needed ─────────────
     post_import = [
         patch.object(web_app_module, "_validate_sftp", new_callable=AsyncMock, return_value=(True, "SFTP reachable")),
         patch.object(web_app_module, "_validate_ftps", new_callable=AsyncMock, return_value=(True, "FTPS reachable")),
@@ -80,8 +87,7 @@ def web_client(test_db_path: Path, monkeypatch):
         p.start()
         patches.append(p)
 
-    from contextlib import asynccontextmanager
-
+    # Disable lifespan so it doesn't spawn monitor threads.
     @asynccontextmanager
     async def _null_lifespan(app):
         yield
