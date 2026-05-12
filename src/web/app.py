@@ -92,7 +92,7 @@ AUTO_CHECK_INTERVAL_SECONDS = int(os.getenv("AUTO_CHECK_INTERVAL_SECONDS", "7200
 # ------------------------------------------------------------------ #
 #  FastAPI dependency: database per request
 # ------------------------------------------------------------------ #
-def get_db() -\u003e Generator[AppDatabase, None, None]:
+def get_db() -> Generator[AppDatabase, None, None]:
     """Yield an open AppDatabase; auto-closes on teardown."""
     db = AppDatabase(DB_PATH)
     try:
