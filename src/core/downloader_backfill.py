@@ -40,7 +40,7 @@ async def initial_backfill(
         iterator = client.iter_messages(channel, limit=None, reverse=True)
     else:
         logging.info("Startup scan: reading last %s messages...", limit)
-        iterator = client.iter_messages(channel, limit=limit, reverse=True)
+        iterator = client.iter_messages(channel, limit=limit)
 
     concurrency_value = max(1, concurrency)
     semaphore = asyncio.Semaphore(concurrency_value)

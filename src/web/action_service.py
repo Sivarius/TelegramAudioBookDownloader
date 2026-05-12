@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import sys
 import threading
 import time
 from typing import Optional
@@ -223,7 +224,7 @@ async def handle_stop_server(deps: dict, request: Request):
 
     def _force_exit() -> None:
         time.sleep(0.5)
-        os._exit(0)
+        sys.exit(0)
 
     threading.Thread(target=_force_exit, daemon=True).start()
     return PlainTextResponse("Сервер остановлен (fallback).")

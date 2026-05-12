@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 import logging
 import posixpath
 from pathlib import Path
@@ -10,19 +9,13 @@ from telethon import utils
 from core.config import sanitize_folder_name
 from core.db import AppDatabase
 from core.ftps_client import FTPSSync
+from core.hash_utils import sha256_file
 from core.models import Settings
 from core.telegram_client import create_telegram_client, resolve_channel_entity
 
 
 def _sha256_local_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as file_obj:
-        while True:
-            chunk = file_obj.read(1024 * 512)
-            if not chunk:
-                break
-            digest.update(chunk)
-    return digest.hexdigest()
+    return sha256_file(path)
 
 
 async def fetch_ftps_preview(

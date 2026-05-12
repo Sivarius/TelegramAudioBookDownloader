@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import threading
 import time
 from datetime import datetime
 from typing import Callable, Optional
@@ -10,6 +11,7 @@ from core.downloader import run_downloader, run_remote_uploader
 def build_status_hook(
     set_status: Callable[..., None],
     worker_status: dict,
+    status_lock: Optional[threading.Lock] = None,
 ) -> Callable[[dict], None]:
     def _update_progress_item(
         message_id: str,
@@ -23,31 +25,33 @@ def build_status_hook(
         eta_sec: Optional[float] = None,
         error: Optional[str] = None,
     ) -> None:
-        current = dict(worker_status.get("file_progresses", {}))
-        item = dict(current.get(message_id, {}))
-        if percent is not None:
-            item["percent"] = int(percent)
-        if received is not None:
-            item["received"] = int(received)
-        if total is not None:
-            item["total"] = int(total)
-        if state is not None:
-            item["state"] = state
-        if file_path:
-            item["file_path"] = file_path
-        if speed_bps is not None:
-            item["speed_bps"] = float(speed_bps)
-        if eta_sec is not None:
-            item["eta_sec"] = float(eta_sec)
-        if error is not None:
-            item["error"] = str(error)
-        item["updated_at"] = datetime.now().strftime("%H:%M:%S")
-        current[message_id] = item
-        if len(current) > 40:
-            keys = list(current.keys())
-            for key in keys[:-40]:
-                current.pop(key, None)
-        set_status(file_progresses=current)
+        lock = status_lock or threading.Lock()
+        with lock:
+            current = dict(worker_status.get("file_progresses", {}))
+            item = dict(current.get(message_id, {}))
+            if percent is not None:
+                item["percent"] = int(percent)
+            if received is not None:
+                item["received"] = int(received)
+            if total is not None:
+                item["total"] = int(total)
+            if state is not None:
+                item["state"] = state
+            if file_path:
+                item["file_path"] = file_path
+            if speed_bps is not None:
+                item["speed_bps"] = float(speed_bps)
+            if eta_sec is not None:
+                item["eta_sec"] = float(eta_sec)
+            if error is not None:
+                item["error"] = str(error)
+            item["updated_at"] = datetime.now().strftime("%H:%M:%S")
+            current[message_id] = item
+            if len(current) > 40:
+                keys = list(current.keys())
+                for key in keys[:-40]:
+                    current.pop(key, None)
+            set_status(file_progresses=current)
 
     def _update_upload_progress_item(
         transfer_id: str,
@@ -61,31 +65,33 @@ def build_status_hook(
         eta_sec: Optional[float] = None,
         error: Optional[str] = None,
     ) -> None:
-        current = dict(worker_status.get("upload_file_progresses", {}))
-        item = dict(current.get(transfer_id, {}))
-        if percent is not None:
-            item["percent"] = int(percent)
-        if received is not None:
-            item["received"] = int(received)
-        if total is not None:
-            item["total"] = int(total)
-        if state is not None:
-            item["state"] = state
-        if file_path:
-            item["file_path"] = file_path
-        if speed_bps is not None:
-            item["speed_bps"] = float(speed_bps)
-        if eta_sec is not None:
-            item["eta_sec"] = float(eta_sec)
-        if error is not None:
-            item["error"] = str(error)
-        item["updated_at"] = datetime.now().strftime("%H:%M:%S")
-        current[transfer_id] = item
-        if len(current) > 40:
-            keys = list(current.keys())
-            for key in keys[:-40]:
-                current.pop(key, None)
-        set_status(upload_file_progresses=current)
+        lock = status_lock or threading.Lock()
+        with lock:
+            current = dict(worker_status.get("upload_file_progresses", {}))
+            item = dict(current.get(transfer_id, {}))
+            if percent is not None:
+                item["percent"] = int(percent)
+            if received is not None:
+                item["received"] = int(received)
+            if total is not None:
+                item["total"] = int(total)
+            if state is not None:
+                item["state"] = state
+            if file_path:
+                item["file_path"] = file_path
+            if speed_bps is not None:
+                item["speed_bps"] = float(speed_bps)
+            if eta_sec is not None:
+                item["eta_sec"] = float(eta_sec)
+            if error is not None:
+                item["error"] = str(error)
+            item["updated_at"] = datetime.now().strftime("%H:%M:%S")
+            current[transfer_id] = item
+            if len(current) > 40:
+                keys = list(current.keys())
+                for key in keys[:-40]:
+                    current.pop(key, None)
+            set_status(upload_file_progresses=current)
 
     def _status_hook(payload: dict) -> None:
         progress_runtime = getattr(_status_hook, "_progress_runtime", {})

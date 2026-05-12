@@ -5,20 +5,18 @@ import threading
 import time
 import webbrowser
 from contextlib import asynccontextmanager
-from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from telethon.errors import PhoneCodeExpiredError, PhoneCodeInvalidError, SessionPasswordNeededError
 
 from core.config import setup_logging
-from core.db import AppDatabase
 from core.models import Settings
-from core.telegram_client import create_telegram_client, is_audio_message, resolve_channel_entity
+from core.telegram_client import create_telegram_client, resolve_channel_entity
 from web.ops.ftps_ops import fetch_ftps_preview, ftps_audit_selected_channel
 from web.ops.telegram_ops import (
     fetch_preview,
@@ -32,7 +30,6 @@ from web.channels import (
     run_periodic_checks_once as channels_run_periodic_checks_once,
     upsert_current_channel_preference as channels_upsert_current_channel_preference,
 )
-import web.runtime as runtime_data
 from web.runtime import (
     _set_auth_status,
     _set_debug_mode,
@@ -44,6 +41,9 @@ from web.runtime import (
     _set_sftp_status,
     _set_status,
     _status_payload,
+    _get_preview_cache,
+    _get_ftps_remote_preview_cache,
+    _get_ftps_remote_preview_meta,
     auth_status,
     configure_runtime_paths,
     debug_log_buffer,
@@ -53,6 +53,7 @@ from web.runtime import (
     proxy_status,
     sftp_status,
     status_cond,
+    status_lock,
     worker_status,
 )
 from web.form_ops import (
@@ -313,7 +314,7 @@ def _start_worker(
             mode="upload" if upload_only else "download",
         )
 
-        _status_hook = build_status_hook(_set_status, worker_status)
+        _status_hook = build_status_hook(_set_status, worker_status, status_lock)
 
         def _target() -> None:
             def _set_worker_runtime(loop_obj: Optional[asyncio.AbstractEventLoop], task_obj: Optional[asyncio.Task]) -> None:
@@ -359,14 +360,13 @@ def _render_template(
         "message": message,
         "need_code": need_code,
         "need_password": need_password,
-        "preview": runtime_data.preview_cache,
-        "ftps_remote_preview": runtime_data.ftps_remote_preview_cache,
-        "ftps_remote_preview_meta": runtime_data.ftps_remote_preview_meta,
+        "preview": _get_preview_cache(),
+        "ftps_remote_preview": _get_ftps_remote_preview_cache(),
+        "ftps_remote_preview_meta": _get_ftps_remote_preview_meta(),
     }
     # Bypass Jinja2Templates.TemplateResponse cache bug (unhashable dict)
     template = templates.env.get_template("index.html")
     html = template.render(**context)
-    from fastapi.responses import HTMLResponse
     return HTMLResponse(content=html)
 
 
@@ -434,12 +434,12 @@ def _build_deps():
         "upsert_current_channel_preference": _upsert_current_channel_preference,
         "fetch_preview": _fetch_preview,
         "fetch_ftps_preview": _fetch_ftps_preview,
-        "get_preview_cache": lambda: runtime_data.preview_cache,
-        "set_preview_cache": lambda value: _set_preview_cache(value),
-        "get_ftps_remote_preview_cache": lambda: runtime_data.ftps_remote_preview_cache,
-        "set_ftps_remote_preview_cache": lambda value: _set_ftps_remote_preview_cache(value),
-        "get_ftps_remote_preview_meta": lambda: runtime_data.ftps_remote_preview_meta,
-        "set_ftps_remote_preview_meta": lambda value: _set_ftps_remote_preview_meta(value),
+        "get_preview_cache": _get_preview_cache,
+        "set_preview_cache": _set_preview_cache,
+        "get_ftps_remote_preview_cache": _get_ftps_remote_preview_cache,
+        "set_ftps_remote_preview_cache": _set_ftps_remote_preview_cache,
+        "get_ftps_remote_preview_meta": _get_ftps_remote_preview_meta,
+        "set_ftps_remote_preview_meta": _set_ftps_remote_preview_meta,
         "proxy_status": proxy_status,
         "sftp_status": sftp_status,
         "ftps_status": ftps_status,

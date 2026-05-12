@@ -6,6 +6,7 @@ from telethon.tl.custom.message import Message
 
 from core.db import AppDatabase
 from core.ftps_client import FTPSSync
+from core.hash_utils import sha256_file
 from core.models import Settings
 from core.sftp_client import SFTPSync
 
@@ -43,14 +44,7 @@ def _build_target_path(download_dir: Path, message: Message, existing_path: str)
 
 
 def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as file_obj:
-        while True:
-            chunk = file_obj.read(1024 * 512)
-            if not chunk:
-                break
-            digest.update(chunk)
-    return digest.hexdigest()
+    return sha256_file(path)
 
 
 def _get_or_build_local_hash(db: AppDatabase, channel_id: int, message_id: int, file_path: Path) -> str:

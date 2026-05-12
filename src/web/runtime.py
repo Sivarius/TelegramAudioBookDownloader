@@ -12,7 +12,7 @@ debug_mode_enabled = False
 debug_file_handler: Optional[logging.Handler] = None
 debug_file_path = Path("bot_data.sqlite3").parent / "debug.log.txt"
 
-status_lock = threading.Lock()
+status_lock = threading.RLock()
 status_cond = threading.Condition(status_lock)
 status_version = 0
 worker_status = {
@@ -52,8 +52,11 @@ worker_status = {
     "mode": "idle",
 }
 preview_cache: list[dict] = []
+_preview_cache_lock = threading.Lock()
 ftps_remote_preview_cache: list[dict] = []
+_ftps_remote_preview_lock = threading.Lock()
 ftps_remote_preview_meta: str = ""
+_ftps_remote_preview_meta_lock = threading.Lock()
 auth_status = {
     "authorized": False,
     "message": "Авторизация не выполнялась.",
@@ -167,10 +170,23 @@ def _inc_status_version() -> None:
         status_cond.notify_all()
 
 
+def _inc_status_field(field: str, delta: int = 1) -> None:
+    """Atomically increment a numeric worker_status field under lock."""
+    global status_version
+    with status_lock:
+        worker_status[field] = int(worker_status.get(field, 0)) + delta
+        worker_status["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        status_version += 1
+        status_cond.notify_all()
+
+
 def _set_status(**kwargs) -> None:
-    worker_status.update(kwargs)
-    worker_status["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    _inc_status_version()
+    global status_version
+    with status_lock:
+        worker_status.update(kwargs)
+        worker_status["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        status_version += 1
+        status_cond.notify_all()
 
 
 def _set_auth_status(authorized: bool, message: str) -> None:
@@ -226,18 +242,39 @@ def _status_payload() -> dict:
 
 
 def _set_preview_cache(value: list[dict]) -> None:
-    preview_cache.clear()
-    preview_cache.extend(value or [])
+    snapshot = list(value or [])
+    with _preview_cache_lock:
+        preview_cache.clear()
+        preview_cache.extend(snapshot)
+
+
+def _get_preview_cache() -> list[dict]:
+    with _preview_cache_lock:
+        return list(preview_cache)
 
 
 def _set_ftps_remote_preview_cache(value: list[dict]) -> None:
-    ftps_remote_preview_cache.clear()
-    ftps_remote_preview_cache.extend(value or [])
+    snapshot = list(value or [])
+    with _ftps_remote_preview_lock:
+        ftps_remote_preview_cache.clear()
+        ftps_remote_preview_cache.extend(snapshot)
+
+
+def _get_ftps_remote_preview_cache() -> list[dict]:
+    with _ftps_remote_preview_lock:
+        return list(ftps_remote_preview_cache)
 
 
 def _set_ftps_remote_preview_meta(value: str) -> None:
-    global ftps_remote_preview_meta
-    ftps_remote_preview_meta = str(value or "")
+    snap = str(value or "")
+    with _ftps_remote_preview_meta_lock:
+        global ftps_remote_preview_meta
+        ftps_remote_preview_meta = snap
+
+
+def _get_ftps_remote_preview_meta() -> str:
+    with _ftps_remote_preview_meta_lock:
+        return ftps_remote_preview_meta
 
 
 def get_status_version() -> int:

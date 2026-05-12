@@ -8,13 +8,6 @@ def register_basic_routes(app, deps: dict) -> None:
     """Register all basic (read/status/preview) routes on the FastAPI app."""
 
     # ── Helpers ──────────────────────────────────────────────────── #
-    def _extract_form_data(request_body: list) -> dict:
-        """Build a flat dict from application/x-www-form-urlencoded bytes."""
-        from urllib.parse import parse_qs
-        raw = b"".join(request_body).decode("utf-8", errors="replace")
-        parsed = parse_qs(raw, keep_blank_values=True)
-        return {k: v[0] if len(v) == 1 else v for k, v in parsed.items()}
-
     async def _get_form(request: Request) -> dict:
         """Parse form data from request body (FastAPI doesn't have request.form dict)."""
         form = await request.form()

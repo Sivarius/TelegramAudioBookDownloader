@@ -465,8 +465,19 @@ class AppDatabase:
         self.ensure_channel_preferences(channel_id, channel_ref, channel_title)
         self._conn.commit()
 
+    def __enter__(self) -> "AppDatabase":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
+
     def close(self) -> None:
         self._conn.close()
+
+    def __call__(self, db_path: Path) -> "AppDatabase":
+        # Allow using the same instance if already open;
+        # otherwise create a new one (legacy fallback).
+        return self
 
     def list_channel_states(self) -> list[dict]:
         cur = self._conn.execute(

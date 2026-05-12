@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+from dataclasses import replace
 from pathlib import Path
 
 from core.db import AppDatabase
@@ -13,12 +14,15 @@ from core.telegram_client import create_telegram_client
 def _safe_int(value: str, default: int = 0) -> int:
     try:
         return int(value)
-    except ValueError:
+    except (ValueError, TypeError):
         return default
 
 
-def _load_saved_form(db_path: Path) -> dict:
-    db = AppDatabase(db_path)
+def _load_saved_form(db_or_path) -> dict:
+    if hasattr(db_or_path, '_conn'):
+        db = db_or_path
+    else:
+        db = AppDatabase(db_or_path)
     try:
         return {
             "api_id": db.get_setting("API_ID") or "",
@@ -60,7 +64,8 @@ def _load_saved_form(db_path: Path) -> dict:
             "enable_periodic_checks": (db.get_setting("ENABLE_PERIODIC_CHECKS") or "0") == "1",
         }
     finally:
-        db.close()
+        if not hasattr(db_or_path, '_conn'):
+            db.close()
 
 
 def _form_from_request(db_path: Path, form_data: dict) -> dict:
@@ -209,38 +214,54 @@ def _build_settings(form: dict, require_channel: bool = True) -> Settings:
     )
 
 
-def _store_settings(db_path: Path, settings: Settings) -> None:
+def _store_settings(db_or_path, settings: Settings) -> None:
     if settings.use_ftps and not settings.ftps_passive_mode:
-        settings.ftps_passive_mode = True
-    db = AppDatabase(db_path)
+        settings = replace(settings, ftps_passive_mode=True)
+    if hasattr(db_or_path, '_conn'):
+        db = db_or_path
+    else:
+        db = AppDatabase(db_or_path)
     try:
         db.store_settings(settings)
     finally:
-        db.close()
+        if not hasattr(db_or_path, '_conn'):
+            db.close()
 
 
-def _store_remember_me(db_path: Path, remember_me: bool) -> None:
-    db = AppDatabase(db_path)
+def _store_remember_me(db_or_path, remember_me: bool) -> None:
+    if hasattr(db_or_path, '_conn'):
+        db = db_or_path
+    else:
+        db = AppDatabase(db_or_path)
     try:
         db.set_setting("REMEMBER_ME", "1" if remember_me else "0")
     finally:
-        db.close()
+        if not hasattr(db_or_path, '_conn'):
+            db.close()
 
 
-def _store_enable_periodic_checks(db_path: Path, enabled: bool) -> None:
-    db = AppDatabase(db_path)
+def _store_enable_periodic_checks(db_or_path, enabled: bool) -> None:
+    if hasattr(db_or_path, '_conn'):
+        db = db_or_path
+    else:
+        db = AppDatabase(db_or_path)
     try:
         db.set_setting("ENABLE_PERIODIC_CHECKS", "1" if enabled else "0")
     finally:
-        db.close()
+        if not hasattr(db_or_path, '_conn'):
+            db.close()
 
 
-def _is_periodic_checks_enabled(db_path: Path) -> bool:
-    db = AppDatabase(db_path)
+def _is_periodic_checks_enabled(db_or_path) -> bool:
+    if hasattr(db_or_path, '_conn'):
+        db = db_or_path
+    else:
+        db = AppDatabase(db_or_path)
     try:
         return (db.get_setting("ENABLE_PERIODIC_CHECKS") or "0") == "1"
     finally:
-        db.close()
+        if not hasattr(db_or_path, '_conn'):
+            db.close()
 
 
 def _delete_session_files(session_name: str) -> None:
@@ -261,33 +282,45 @@ def _delete_session_files(session_name: str) -> None:
             logging.warning("Failed to remove session file: %s", file_path)
 
 
-def _save_phone_code_hash(db_path: Path, phone: str, phone_code_hash: str) -> None:
-    db = AppDatabase(db_path)
+def _save_phone_code_hash(db_or_path, phone: str, phone_code_hash: str) -> None:
+    if hasattr(db_or_path, '_conn'):
+        db = db_or_path
+    else:
+        db = AppDatabase(db_or_path)
     try:
         db.set_setting("AUTH_PHONE", phone)
         db.set_setting("PHONE_CODE_HASH", phone_code_hash)
     finally:
-        db.close()
+        if not hasattr(db_or_path, '_conn'):
+            db.close()
 
 
-def _load_phone_code_hash(db_path: Path, phone: str) -> str:
-    db = AppDatabase(db_path)
+def _load_phone_code_hash(db_or_path, phone: str) -> str:
+    if hasattr(db_or_path, '_conn'):
+        db = db_or_path
+    else:
+        db = AppDatabase(db_or_path)
     try:
         saved_phone = (db.get_setting("AUTH_PHONE") or "").strip()
         if saved_phone != phone:
             return ""
         return (db.get_setting("PHONE_CODE_HASH") or "").strip()
     finally:
-        db.close()
+        if not hasattr(db_or_path, '_conn'):
+            db.close()
 
 
-def _clear_phone_code_hash(db_path: Path) -> None:
-    db = AppDatabase(db_path)
+def _clear_phone_code_hash(db_or_path) -> None:
+    if hasattr(db_or_path, '_conn'):
+        db = db_or_path
+    else:
+        db = AppDatabase(db_or_path)
     try:
         db.set_setting("AUTH_PHONE", "")
         db.set_setting("PHONE_CODE_HASH", "")
     finally:
-        db.close()
+        if not hasattr(db_or_path, '_conn'):
+            db.close()
 
 
 async def _validate_proxy(settings: Settings) -> tuple[bool, str]:
