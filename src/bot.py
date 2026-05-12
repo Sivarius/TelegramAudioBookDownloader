@@ -21,13 +21,10 @@ async def run() -> None:
     setup_logging()
 
     db_path = Path("bot_data.sqlite3")
-    db = AppDatabase(db_path)
-    try:
+    with AppDatabase(db_path) as db:
         settings = load_settings(db)
         selected_download_dir = prompt_download_dir(settings.download_dir)
         settings = replace(settings, download_dir=selected_download_dir)
-    finally:
-        db.close()
 
     await run_downloader(settings, db_path)
 
