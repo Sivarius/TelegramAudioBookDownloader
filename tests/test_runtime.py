@@ -27,6 +27,30 @@ from web.runtime import (
 )
 
 
+@pytest.fixture(autouse=True)
+def reset_runtime_state():
+    import web.runtime as rt
+    rt.preview_cache.clear()
+    rt.ftps_remote_preview_cache.clear()
+    rt.ftps_remote_preview_meta = ""
+    rt.debug_log_buffer.clear()
+    rt.debug_mode_enabled = False
+    saved_worker_status = dict(rt.worker_status)
+    rt.worker_status.update({
+        "message": "Idle",
+        "running": False,
+        "mode": "idle",
+        "downloaded": 0,
+        "failed": 0,
+        "total": 0,
+        "last_item": "",
+        "updated_at": "",
+    })
+    yield
+    rt.worker_status.clear()
+    rt.worker_status.update(saved_worker_status)
+
+
 class TestSetStatus:
     def test_updates_fields(self) -> None:
         _set_status(message="Running", running=True, mode="download")

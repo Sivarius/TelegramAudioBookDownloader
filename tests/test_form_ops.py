@@ -61,6 +61,8 @@ class TestStoreSettings:
         settings = self._make_settings(tmp_path, use_ftps=True, ftps_passive_mode=False)
 
         mock_db = MagicMock()
+        mock_db.__enter__ = MagicMock(return_value=mock_db)
+        mock_db.__exit__ = MagicMock(return_value=False)
         with patch("web.form_ops.AppDatabase", return_value=mock_db):
             _store_settings(db_path, settings)
 
@@ -68,17 +70,21 @@ class TestStoreSettings:
         called_settings = mock_db.store_settings.call_args[0][0]
         assert called_settings.ftps_passive_mode is True
         assert called_settings.use_ftps is True
-        mock_db.close.assert_called_once()
+        mock_db.__enter__.assert_called_once()
+        mock_db.__exit__.assert_called_once()
 
     def test_no_replace_when_already_passive(self, tmp_path: Path) -> None:
         db_path = tmp_path / "test.db"
         settings = self._make_settings(tmp_path, use_ftps=True, ftps_passive_mode=True)
 
         mock_db = MagicMock()
+        mock_db.__enter__ = MagicMock(return_value=mock_db)
+        mock_db.__exit__ = MagicMock(return_value=False)
         with patch("web.form_ops.AppDatabase", return_value=mock_db):
             _store_settings(db_path, settings)
 
         called_settings = mock_db.store_settings.call_args[0][0]
         assert called_settings.ftps_passive_mode is True
         assert called_settings is settings  # same instance
-        mock_db.close.assert_called_once()
+        mock_db.__enter__.assert_called_once()
+        mock_db.__exit__.assert_called_once()

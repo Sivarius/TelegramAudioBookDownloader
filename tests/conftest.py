@@ -43,10 +43,13 @@ def web_client(test_db_path: Path, monkeypatch):
     """Yield a FastAPI TestClient with external I/O mocked out."""
     monkeypatch.setenv("DB_PATH", str(test_db_path))
 
-    # Purge any previously imported web.* modules from earlier tests in same session.
+    # Only purge app-specific modules; leave web.runtime intact for other tests
     for mod_name in list(sys.modules.keys()):
-        if mod_name.startswith("web.") or mod_name == "web":
-            del sys.modules[mod_name]
+        if mod_name in ("web", "web.app", "web.ops.telegram_ops", "web.ops.ftps_ops", "web.channels") or mod_name.startswith("web.ops."):
+            sys.modules.pop(mod_name, None)
+
+    import web.app as web_app_module
+    web_app_module.DB_PATH = test_db_path
 
     patches = []
     pre_import = [
@@ -63,8 +66,6 @@ def web_client(test_db_path: Path, monkeypatch):
     for p in pre_import:
         p.start()
         patches.append(p)
-
-    import web.app as web_app_module
 
     post_import = [
         patch.object(web_app_module, "_validate_sftp", new_callable=AsyncMock, return_value=(True, "SFTP reachable")),
