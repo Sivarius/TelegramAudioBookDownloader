@@ -22,11 +22,9 @@ async def fetch_preview(
 
         channel = await resolve_channel_entity(client, settings.channel)
         alt_ids = entity_channel_id_variants(channel)
-        db = AppDatabase(db_path)
-
-        items: list[dict] = []
-        index = 1
-        try:
+        with AppDatabase(db_path) as db:
+            items: list[dict] = []
+            index = 1
             async for message in client.iter_messages(channel, limit=limit, reverse=True):
                 if not is_audio_message(message):
                     continue
@@ -55,8 +53,6 @@ async def fetch_preview(
                     }
                 )
                 index += 1
-        finally:
-            db.close()
 
         return True, f"Найдено аудио: {len(items)}", items
     except Exception as exc:
@@ -71,18 +67,14 @@ async def resolve_last_downloaded_message_id(settings: Settings, db_path) -> int
     try:
         channel = await resolve_channel_entity(client, settings.channel)
         alt_ids = entity_channel_id_variants(channel)
-        db = AppDatabase(db_path)
-        try:
+        with AppDatabase(db_path) as db:
             return max(db.get_last_downloaded_message_id(cid) for cid in alt_ids)
-        finally:
-            db.close()
     finally:
         await client.disconnect()
 
 
 async def resolve_effective_last_downloaded_message_id(settings: Settings, db_path) -> int:
-    db = AppDatabase(db_path)
-    try:
+    with AppDatabase(db_path) as db:
         state = db.get_channel_state_by_ref(settings.channel)
         last_downloaded_id = int(state.get("last_message_id") or 0)
         if last_downloaded_id > 0:
@@ -92,8 +84,6 @@ async def resolve_effective_last_downloaded_message_id(settings: Settings, db_pa
             last_downloaded_id = int(db.get_last_downloaded_message_id(channel_id) or 0)
             if last_downloaded_id > 0:
                 return last_downloaded_id
-    finally:
-        db.close()
     return int(await resolve_last_downloaded_message_id(settings, db_path))
 
 

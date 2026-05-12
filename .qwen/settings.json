@@ -3,5 +3,6 @@
     "allow": [
       "Bash(tasklist *)"
     ]
-  }
+  },
+  "$version": 3
 }

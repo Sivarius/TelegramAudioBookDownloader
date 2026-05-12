@@ -27,45 +27,31 @@ async def fetch_ftps_preview(
         return False, "FTPS не используется.", []
 
     channel_ref = (settings.channel or "").strip()
-    db = AppDatabase(db_path)
     ftps_sync = FTPSSync(settings)
     try:
-        base_remote = (settings.ftps_remote_dir or "/").strip() or "/"
-        state = db.get_channel_state_by_ref(channel_ref) if channel_ref else {}
-        channel_title = str(state.get("channel_title", "") or channel_ref or "").strip()
-        folder_raw = str(state.get("download_folder", "") or "").strip()
-        if folder_raw:
-            channel_folder = Path(folder_raw).name
-        else:
-            channel_folder = sanitize_folder_name(channel_title or channel_ref or "_")
+        with AppDatabase(db_path) as db:
+            base_remote = (settings.ftps_remote_dir or "/").strip() or "/"
+            state = db.get_channel_state_by_ref(channel_ref) if channel_ref else {}
+            channel_title = str(state.get("channel_title", "") or channel_ref or "").strip()
+            folder_raw = str(state.get("download_folder", "") or "").strip()
+            if folder_raw:
+                channel_folder = Path(folder_raw).name
+            else:
+                channel_folder = sanitize_folder_name(channel_title or channel_ref or "_")
 
-        await asyncio.to_thread(ftps_sync.connect)
+            await asyncio.to_thread(ftps_sync.connect)
 
-        base_items = await asyncio.to_thread(ftps_sync.list_remote_entries, base_remote, max(20, limit))
-        channel_remote = (
-            posixpath.join(base_remote.rstrip("/"), channel_folder) if base_remote != "/" else f"/{channel_folder}"
-        )
-        channel_items = await asyncio.to_thread(ftps_sync.list_remote_entries, channel_remote, limit)
-
-        rows: list[dict] = []
-        for item in channel_items:
-            rows.append(
-                {
-                    "scope": "channel",
-                    "name": item.get("name", ""),
-                    "type": item.get("type", ""),
-                    "size": item.get("size", ""),
-                    "modify": item.get("modify", ""),
-                    "path": item.get("path", ""),
-                    "list_source": item.get("list_source", ""),
-                }
+            base_items = await asyncio.to_thread(ftps_sync.list_remote_entries, base_remote, max(20, limit))
+            channel_remote = (
+                posixpath.join(base_remote.rstrip("/"), channel_folder) if base_remote != "/" else f"/{channel_folder}"
             )
+            channel_items = await asyncio.to_thread(ftps_sync.list_remote_entries, channel_remote, limit)
 
-        if not rows:
-            for item in base_items:
+            rows: list[dict] = []
+            for item in channel_items:
                 rows.append(
                     {
-                        "scope": "base",
+                        "scope": "channel",
                         "name": item.get("name", ""),
                         "type": item.get("type", ""),
                         "size": item.get("size", ""),
@@ -74,46 +60,60 @@ async def fetch_ftps_preview(
                         "list_source": item.get("list_source", ""),
                     }
                 )
-            if not rows:
-                root_items = await asyncio.to_thread(ftps_sync.list_remote_entries, ".", 50)
-                rows = [
-                    {
-                        "scope": "info",
-                        "name": "channel dir empty/missing",
-                        "type": "info",
-                        "size": "",
-                        "modify": "",
-                        "path": channel_remote,
-                        "list_source": "",
-                    },
-                    {
-                        "scope": "info",
-                        "name": "base dir entries: 0",
-                        "type": "info",
-                        "size": "",
-                        "modify": "",
-                        "path": base_remote,
-                        "list_source": "",
-                    },
-                    {
-                        "scope": "info",
-                        "name": f"cwd entries: {len(root_items)}",
-                        "type": "info",
-                        "size": "",
-                        "modify": "",
-                        "path": ".",
-                        "list_source": ".",
-                    },
-                ]
-            return (
-                True,
-                "FTPS preview: "
-                f"channel dir empty/missing ({channel_remote}), "
-                f"base dir ({base_remote}) entries={len(base_items)}.",
-                rows,
-            )
 
-        return True, f"FTPS preview: {len(rows)} entries from {channel_remote}", rows
+            if not rows:
+                for item in base_items:
+                    rows.append(
+                        {
+                            "scope": "base",
+                            "name": item.get("name", ""),
+                            "type": item.get("type", ""),
+                            "size": item.get("size", ""),
+                            "modify": item.get("modify", ""),
+                            "path": item.get("path", ""),
+                            "list_source": item.get("list_source", ""),
+                        }
+                    )
+                if not rows:
+                    root_items = await asyncio.to_thread(ftps_sync.list_remote_entries, ".", 50)
+                    rows = [
+                        {
+                            "scope": "info",
+                            "name": "channel dir empty/missing",
+                            "type": "info",
+                            "size": "",
+                            "modify": "",
+                            "path": channel_remote,
+                            "list_source": "",
+                        },
+                        {
+                            "scope": "info",
+                            "name": "base dir entries: 0",
+                            "type": "info",
+                            "size": "",
+                            "modify": "",
+                            "path": base_remote,
+                            "list_source": "",
+                        },
+                        {
+                            "scope": "info",
+                            "name": f"cwd entries: {len(root_items)}",
+                            "type": "info",
+                            "size": "",
+                            "modify": "",
+                            "path": ".",
+                            "list_source": ".",
+                        },
+                    ]
+                return (
+                    True,
+                    "FTPS preview: "
+                    f"channel dir empty/missing ({channel_remote}), "
+                    f"base dir ({base_remote}) entries={len(base_items)}.",
+                    rows,
+                )
+
+            return True, f"FTPS preview: {len(rows)} entries from {channel_remote}", rows
     except Exception as exc:
         return False, f"FTPS preview error: {exc}", []
     finally:
@@ -121,7 +121,6 @@ async def fetch_ftps_preview(
             await asyncio.to_thread(ftps_sync.close)
         except Exception:
             pass
-        db.close()
 
 
 async def ftps_audit_selected_channel(

@@ -173,11 +173,8 @@ def register_basic_routes(app, deps: dict) -> None:
         channel_ref = form.get("channel_ref", "").strip()
         if not channel_ref:
             return _json({"ok": False, "message": "channel_ref is required"}, status_code=400)
-        db = AppDatabase(deps["db_path"])
-        try:
+        with AppDatabase(deps["db_path"]) as db:
             db.delete_channel_data(channel_ref)
-        finally:
-            db.close()
         return _json({"ok": True, "message": f"Канал удален из истории: {channel_ref}"})
 
     @app.post("/channels_preferences_update")
@@ -202,8 +199,7 @@ def register_basic_routes(app, deps: dict) -> None:
         if not channel_ref:
             return _json({"ok": False, "message": "channel_ref is required"}, status_code=400)
 
-        db = AppDatabase(deps["db_path"])
-        try:
+        with AppDatabase(deps["db_path"]) as db:
             db.upsert_channel_preferences(
                 channel_ref=channel_ref,
                 channel_id=channel_id,
@@ -214,8 +210,6 @@ def register_basic_routes(app, deps: dict) -> None:
                 auto_ftps=auto_ftps,
                 cleanup_local=cleanup_local,
             )
-        finally:
-            db.close()
 
         settings = replace(
             settings,
