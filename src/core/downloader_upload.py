@@ -18,8 +18,7 @@ async def run_remote_uploader(
     if not remote_sync or not getattr(remote_sync, "enabled", False):
         raise RuntimeError("Включите SFTP или FTPS для загрузки.")
 
-    db = AppDatabase(db_path)
-    try:
+    with AppDatabase(db_path) as db:
         state = db.get_channel_state_by_ref(settings.channel)
         channel_id = db.get_channel_id_by_ref(settings.channel)
         folder_raw = str(state.get("download_folder", "") or "").strip()
@@ -453,7 +452,4 @@ async def run_remote_uploader(
                 finally:
                     await asyncio.to_thread(retry_client.close)
                 pending = [p for p in mismatches if p.exists()]
-    finally:
-        db.close()
-
 
