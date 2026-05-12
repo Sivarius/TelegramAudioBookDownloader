@@ -152,7 +152,7 @@ class AppDatabase:
         return row[0] if row else None
 
     @_locked_retry
-    def set_setting(self, key: str, value: str) -> None:
+    def set_setting(self, key: str, value: Optional[str]) -> None:
         self._conn.execute(
             """
             INSERT INTO app_settings(key, value, updated_at)
@@ -161,7 +161,7 @@ class AppDatabase:
                 value = excluded.value,
                 updated_at = CURRENT_TIMESTAMP
             """,
-            (key, value),
+            (key, value if value is not None else ""),
         )
         self._conn.commit()
 
