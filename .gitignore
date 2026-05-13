@@ -13,3 +13,4 @@ bot_data.sqlite3
 .vscode/
 QWEN.md
 .qwen/
+.coverage
