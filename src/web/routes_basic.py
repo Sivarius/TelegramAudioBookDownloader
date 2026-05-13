@@ -1,7 +1,10 @@
 from dataclasses import replace
 
-from fastapi import Request
+from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
+
+from web.database import get_db
+from core.db import AppDatabase
 
 
 def register_basic_routes(app, deps: dict) -> None:
@@ -42,7 +45,7 @@ def register_basic_routes(app, deps: dict) -> None:
         return _json({"ok": True, "enabled": enabled})
 
     @app.post("/preview")
-    async def refresh_preview(request: Request):
+    async def refresh_preview(request: Request, db: AppDatabase = Depends(get_db)):
         form = await _get_form(request)
         deps["store_enable_periodic_checks"](bool(form.get("enable_periodic_checks", False)))
 
@@ -53,7 +56,7 @@ def register_basic_routes(app, deps: dict) -> None:
 
         deps["store_settings"](settings)
         deps["upsert_current_channel_preference"](settings)
-        preview_ok, preview_message, items = await deps["fetch_preview"](settings)
+        preview_ok, preview_message, items = await deps["fetch_preview"](settings, database=db)
         deps["set_preview_cache"](items if preview_ok else [])
 
         combined_msg = (
@@ -63,7 +66,7 @@ def register_basic_routes(app, deps: dict) -> None:
         return deps["render_template"](request, deps["templates"], form, combined_msg)
 
     @app.post("/preview_ftps")
-    async def refresh_ftps_preview(request: Request):
+    async def refresh_ftps_preview(request: Request, db: AppDatabase = Depends(get_db)):
         form = await _get_form(request)
         deps["store_enable_periodic_checks"](bool(form.get("enable_periodic_checks", False)))
         try:
@@ -72,7 +75,7 @@ def register_basic_routes(app, deps: dict) -> None:
             return deps["render_template"](request, deps["templates"], form, str(exc))
         deps["store_settings"](settings)
 
-        ok, message, items = await deps["fetch_ftps_preview"](settings)
+        ok, message, items = await deps["fetch_ftps_preview"](settings, database=db)
         deps["set_ftps_remote_preview_cache"](items if ok else [])
         deps["set_ftps_remote_preview_meta"](message)
         return deps["render_template"](request, deps["templates"], form, message)
@@ -94,7 +97,7 @@ def register_basic_routes(app, deps: dict) -> None:
         return deps["render_template"](request, deps["templates"], form, deps["sftp_status"]["message"])
 
     @app.post("/check_ftps")
-    async def check_ftps(request: Request):
+    async def check_ftps(request: Request, db: AppDatabase = Depends(get_db)):
         form = await _get_form(request)
         try:
             settings = deps["build_settings"](form, require_channel=False)
@@ -106,10 +109,10 @@ def register_basic_routes(app, deps: dict) -> None:
         if settings.use_ftps:
             deps["set_ftps_status"](True, ftps_ok, ftps_message)
             if ftps_ok and (settings.channel or "").strip() and (settings.channel or "").strip() != "_":
-                audit_ok, audit_message = await deps["audit_ftps_selected_channel"](settings)
+                audit_ok, audit_message = await deps["audit_ftps_selected_channel"](settings, database=db)
                 ftps_message = f"{ftps_message} {audit_message}".strip()
                 if audit_ok:
-                    preview_ok, _, items = await deps["fetch_preview"](settings)
+                    preview_ok, _, items = await deps["fetch_preview"](settings, database=db)
                     if preview_ok:
                         deps["set_preview_cache"](items)
         else:
@@ -117,7 +120,7 @@ def register_basic_routes(app, deps: dict) -> None:
         return deps["render_template"](request, deps["templates"], form, ftps_message)
 
     @app.post("/warmup_ftps_manifest")
-    async def warmup_ftps_manifest(request: Request):
+    async def warmup_ftps_manifest(request: Request, db: AppDatabase = Depends(get_db)):
         form = await _get_form(request)
         try:
             settings = deps["build_settings"](form, require_channel=False)
@@ -138,20 +141,20 @@ def register_basic_routes(app, deps: dict) -> None:
             return deps["render_template"](request, deps["templates"], form, "Прогрев manifest: укажите CHANNEL_ID.")
 
         warmup_settings = replace(settings, ftps_verify_hash=False)
-        audit_ok, audit_message = await deps["audit_ftps_selected_channel"](warmup_settings)
+        audit_ok, audit_message = await deps["audit_ftps_selected_channel"](warmup_settings, database=db)
         result_message = (
             "Прогрев manifest завершен. "
             "Проверка выполнялась без SHA-256 (только быстрый режим). "
             f"{audit_message}"
         )
         if audit_ok:
-            preview_ok, _, items = await deps["fetch_preview"](settings)
+            preview_ok, _, items = await deps["fetch_preview"](settings, database=db)
             if preview_ok:
                 deps["set_preview_cache"](items)
         return deps["render_template"](request, deps["templates"], form, result_message)
 
     @app.post("/channels_status")
-    async def channels_status(request: Request):
+    async def channels_status(request: Request, db: AppDatabase = Depends(get_db)):
         form = await _get_form(request)
         deps["store_enable_periodic_checks"](bool(form.get("enable_periodic_checks", False)))
         refresh = form.get("refresh", "0") == "1"
@@ -167,19 +170,16 @@ def register_basic_routes(app, deps: dict) -> None:
         return _json({"ok": ok, "message": message, "items": items})
 
     @app.post("/channels_delete")
-    async def channels_delete(request: Request):
-        from core.db import AppDatabase
+    async def channels_delete(request: Request, db: AppDatabase = Depends(get_db)):
         form = await _get_form(request)
         channel_ref = form.get("channel_ref", "").strip()
         if not channel_ref:
             return _json({"ok": False, "message": "channel_ref is required"}, status_code=400)
-        with AppDatabase(deps["db_path"]) as db:
-            db.delete_channel_data(channel_ref)
+        db.delete_channel_data(channel_ref)
         return _json({"ok": True, "message": f"Канал удален из истории: {channel_ref}"})
 
     @app.post("/channels_preferences_update")
-    async def channels_preferences_update(request: Request):
-        from core.db import AppDatabase
+    async def channels_preferences_update(request: Request, db: AppDatabase = Depends(get_db)):
         form = await _get_form(request)
         deps["store_enable_periodic_checks"](bool(form.get("enable_periodic_checks", False)))
         try:
@@ -199,17 +199,16 @@ def register_basic_routes(app, deps: dict) -> None:
         if not channel_ref:
             return _json({"ok": False, "message": "channel_ref is required"}, status_code=400)
 
-        with AppDatabase(deps["db_path"]) as db:
-            db.upsert_channel_preferences(
-                channel_ref=channel_ref,
-                channel_id=channel_id,
-                channel_title=channel_title or channel_ref,
-                check_new=check_new,
-                auto_download=auto_download,
-                auto_sftp=auto_sftp,
-                auto_ftps=auto_ftps,
-                cleanup_local=cleanup_local,
-            )
+        db.upsert_channel_preferences(
+            channel_ref=channel_ref,
+            channel_id=channel_id,
+            channel_title=channel_title or channel_ref,
+            check_new=check_new,
+            auto_download=auto_download,
+            auto_sftp=auto_sftp,
+            auto_ftps=auto_ftps,
+            cleanup_local=cleanup_local,
+        )
 
         settings = replace(
             settings,
@@ -220,7 +219,7 @@ def register_basic_routes(app, deps: dict) -> None:
         return _json({"ok": True, "message": "Настройки канала сохранены."})
 
     @app.post("/suggest_new_range")
-    async def suggest_new_range(request: Request):
+    async def suggest_new_range(request: Request, db: AppDatabase = Depends(get_db)):
         form = await _get_form(request)
         try:
             settings = deps["build_settings"](form, require_channel=False)
@@ -231,7 +230,7 @@ def register_basic_routes(app, deps: dict) -> None:
 
         preview_cache = deps["get_preview_cache"]()
         if not preview_cache:
-            ok_preview, _, items = await deps["fetch_preview"](settings)
+            ok_preview, _, items = await deps["fetch_preview"](settings, database=db)
             preview_cache = items if ok_preview else []
             deps["set_preview_cache"](preview_cache)
 
@@ -240,7 +239,7 @@ def register_basic_routes(app, deps: dict) -> None:
 
         try:
             last_downloaded_id = int(
-                await deps["resolve_effective_last_downloaded_message_id"](settings) or 0
+                await deps["resolve_effective_last_downloaded_message_id"](settings, database=db) or 0
             )
         except Exception as exc:
             return _json({"ok": False, "message": f"Не удалось вычислить диапазон новых: {exc}"}, status_code=200)

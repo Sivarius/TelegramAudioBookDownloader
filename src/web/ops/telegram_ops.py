@@ -1,3 +1,9 @@
+from __future__ import annotations
+
+from contextlib import nullcontext
+from pathlib import Path
+from typing import Optional
+
 from core.db import AppDatabase
 from core.models import Settings
 from core.telegram_client import (
@@ -10,8 +16,9 @@ from core.telegram_client import (
 
 async def fetch_preview(
     settings: Settings,
-    db_path,
+    db_path: Path | str | None = None,
     limit: int = 10000,
+    database: Optional[AppDatabase] = None,
 ) -> tuple[bool, str, list[dict]]:
     client = create_telegram_client(settings)
     await client.connect()
@@ -22,7 +29,9 @@ async def fetch_preview(
 
         channel = await resolve_channel_entity(client, settings.channel)
         alt_ids = entity_channel_id_variants(channel)
-        with AppDatabase(db_path) as db:
+
+        db_ctx = nullcontext(database) if database is not None else AppDatabase(db_path)
+        with db_ctx as db:
             items: list[dict] = []
             index = 1
             async for message in client.iter_messages(channel, limit=limit, reverse=True):
@@ -61,20 +70,30 @@ async def fetch_preview(
         await client.disconnect()
 
 
-async def resolve_last_downloaded_message_id(settings: Settings, db_path) -> int:
+async def resolve_last_downloaded_message_id(
+    settings: Settings,
+    db_path: Path | str | None = None,
+    database: Optional[AppDatabase] = None,
+) -> int:
     client = create_telegram_client(settings)
     await client.connect()
     try:
         channel = await resolve_channel_entity(client, settings.channel)
         alt_ids = entity_channel_id_variants(channel)
-        with AppDatabase(db_path) as db:
+        db_ctx = nullcontext(database) if database is not None else AppDatabase(db_path)
+        with db_ctx as db:
             return max(db.get_last_downloaded_message_id(cid) for cid in alt_ids)
     finally:
         await client.disconnect()
 
 
-async def resolve_effective_last_downloaded_message_id(settings: Settings, db_path) -> int:
-    with AppDatabase(db_path) as db:
+async def resolve_effective_last_downloaded_message_id(
+    settings: Settings,
+    db_path: Path | str | None = None,
+    database: Optional[AppDatabase] = None,
+) -> int:
+    db_ctx = nullcontext(database) if database is not None else AppDatabase(db_path)
+    with db_ctx as db:
         state = db.get_channel_state_by_ref(settings.channel)
         last_downloaded_id = int(state.get("last_message_id") or 0)
         if last_downloaded_id > 0:
@@ -84,7 +103,7 @@ async def resolve_effective_last_downloaded_message_id(settings: Settings, db_pa
             last_downloaded_id = int(db.get_last_downloaded_message_id(channel_id) or 0)
             if last_downloaded_id > 0:
                 return last_downloaded_id
-    return int(await resolve_last_downloaded_message_id(settings, db_path))
+    return int(await resolve_last_downloaded_message_id(settings, db_path, database))
 
 
 def pick_range_ids(items: list[dict], from_index_raw: str, to_index_raw: str, safe_int) -> set[int] | None:

@@ -19,6 +19,7 @@ from core.config import setup_logging
 from core.db import AppDatabase
 from core.models import Settings
 from core.telegram_client import create_telegram_client, resolve_channel_entity
+from web.database import DB_PATH, get_db
 from web.ops.ftps_ops import fetch_ftps_preview, ftps_audit_selected_channel
 from web.ops.telegram_ops import (
     fetch_preview,
@@ -82,7 +83,7 @@ from web.worker import build_status_hook, run_worker_target
 # ------------------------------------------------------------------ #
 #  Configuration
 # ------------------------------------------------------------------ #
-DB_PATH = Path(os.getenv("DB_PATH", "bot_data.sqlite3"))
+from web.database import DB_PATH
 HOST = os.getenv("APP_HOST", "127.0.0.1")
 PORT = int(os.getenv("APP_PORT", "8080"))
 OPEN_BROWSER = os.getenv("OPEN_BROWSER", "1").strip().lower() in {"1", "true", "yes", "on"}
@@ -92,13 +93,7 @@ AUTO_CHECK_INTERVAL_SECONDS = int(os.getenv("AUTO_CHECK_INTERVAL_SECONDS", "7200
 # ------------------------------------------------------------------ #
 #  FastAPI dependency: database per request
 # ------------------------------------------------------------------ #
-def get_db() -> Generator[AppDatabase, None, None]:
-    """Yield an open AppDatabase; auto-closes on teardown."""
-    db = AppDatabase(DB_PATH)
-    try:
-        yield db
-    finally:
-        db.close()
+# get_db() импортируется из web.database и подключается через Depends(get_db) в роутах
 
 
 # ------------------------------------------------------------------ #
@@ -259,24 +254,26 @@ async def _validate_channel(settings: Settings) -> tuple[bool, str]:
         await client.disconnect()
 
 
-async def _fetch_preview(settings: Settings, limit: int = PREVIEW_LIMIT) -> tuple[bool, str, list[dict]]:
-    return await fetch_preview(settings, DB_PATH, limit=limit)
+async def _fetch_preview(settings: Settings, database: AppDatabase | None = None, limit: int = PREVIEW_LIMIT) -> tuple[bool, str, list[dict]]:
+    return await fetch_preview(settings, DB_PATH, limit=limit, database=database)
 
 
-async def _fetch_ftps_preview(settings: Settings, limit: int = 300) -> tuple[bool, str, list[dict]]:
-    return await fetch_ftps_preview(settings, DB_PATH, limit=limit)
+async def _fetch_ftps_preview(settings: Settings, database: AppDatabase | None = None, limit: int = 300) -> tuple[bool, str, list[dict]]:
+    return await fetch_ftps_preview(settings, DB_PATH, limit=limit, database=database)
 
 
-async def _resolve_last_downloaded_message_id(settings: Settings) -> int:
-    return await resolve_last_downloaded_message_id(settings, DB_PATH)
+async def _resolve_last_downloaded_message_id(settings: Settings, database: AppDatabase | None = None) -> int:
+    return await resolve_last_downloaded_message_id(settings, DB_PATH, database=database)
 
 
-async def _resolve_effective_last_downloaded_message_id(settings: Settings) -> int:
-    return await resolve_effective_last_downloaded_message_id(settings, DB_PATH)
+async def _resolve_effective_last_downloaded_message_id(settings: Settings, database: AppDatabase | None = None) -> int:
+    return await resolve_effective_last_downloaded_message_id(settings, DB_PATH, database=database)
 
 
-async def _ftps_audit_selected_channel(settings: Settings) -> tuple[bool, str]:
-    return await ftps_audit_selected_channel(settings, DB_PATH, _set_status, worker_status)
+async def _ftps_audit_selected_channel(settings: Settings, database: AppDatabase | None = None) -> tuple[bool, str]:
+    return await ftps_audit_selected_channel(
+        settings, DB_PATH, database=database, set_status=_set_status, worker_status=worker_status
+    )
 
 
 def _pick_range_ids(items: list[dict], from_index_raw: str, to_index_raw: str) -> Optional[set[int]]:

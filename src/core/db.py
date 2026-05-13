@@ -36,7 +36,7 @@ class AppDatabase:
         if db_path.exists() and db_path.is_dir():
             db_path = db_path / "bot_data.sqlite3"
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(db_path, timeout=5.0)
+        self._conn = sqlite3.connect(db_path, timeout=5.0, check_same_thread=False)
         # Enable WAL mode: allows concurrent readers + single writer without blocking
         self._conn.execute("PRAGMA journal_mode=WAL")
         # Busy timeout: SQLite waits up to 5s before returning 'database is locked'

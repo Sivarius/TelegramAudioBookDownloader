@@ -1,8 +1,11 @@
+from __future__ import annotations
+
 import asyncio
 import logging
 import posixpath
+from contextlib import nullcontext
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Optional
 
 from telethon import utils
 
@@ -20,8 +23,9 @@ def _sha256_local_file(path: Path) -> str:
 
 async def fetch_ftps_preview(
     settings: Settings,
-    db_path: Path,
+    db_path: Path | str | None = None,
     limit: int = 300,
+    database: Optional[AppDatabase] = None,
 ) -> tuple[bool, str, list[dict]]:
     if not settings.use_ftps:
         return False, "FTPS не используется.", []
@@ -29,7 +33,8 @@ async def fetch_ftps_preview(
     channel_ref = (settings.channel or "").strip()
     ftps_sync = FTPSSync(settings)
     try:
-        with AppDatabase(db_path) as db:
+        db_ctx = nullcontext(database) if database is not None else AppDatabase(db_path)
+        with db_ctx as db:
             base_remote = (settings.ftps_remote_dir or "/").strip() or "/"
             state = db.get_channel_state_by_ref(channel_ref) if channel_ref else {}
             channel_title = str(state.get("channel_title", "") or channel_ref or "").strip()
@@ -125,7 +130,9 @@ async def fetch_ftps_preview(
 
 async def ftps_audit_selected_channel(
     settings: Settings,
-    db_path: Path,
+    db_path: Path | str | None = None,
+    database: Optional[AppDatabase] = None,
+    *,
     set_status: Callable[..., None],
     worker_status: dict,
 ) -> tuple[bool, str]:
@@ -139,7 +146,8 @@ async def ftps_audit_selected_channel(
     await client.connect()
     ftps_sync = None
     try:
-        with AppDatabase(db_path) as db:
+        db_ctx = nullcontext(database) if database is not None else AppDatabase(db_path)
+        with db_ctx as db:
             ftps_sync = FTPSSync(settings)
 
             async def _check_ftps_with_retry(
