@@ -9,3 +9,32 @@ __pycache__
 downloads
 bot_data.sqlite3
 user_session.session
+
+# Tests / CI
+tests/
+.pytest_cache/
+pytest.ini
+requirements-dev.txt
+
+# Linters / type-checkers
+.ruff_cache/
+.mypy_cache/
+
+# AI assistant artifacts
+.qwen/
+.qwen
+
+# Project docs (not needed in image)
+DOCKERHUB_DESCRIPTION.md
+QWEN.md
+README.md
+hermes-plan.md
+
+# CI / local scripts
+install_dependencies.bat
+start_web_ui.bat
+.gitlab-ci.yml
+
+# Docker itself
+docker-compose*.yml
+Dockerfile*
