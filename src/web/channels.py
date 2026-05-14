@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import asyncio
 import logging
 import sqlite3
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -13,11 +16,16 @@ from core.models import Settings
 from core.telegram_client import create_telegram_client, is_audio_message, resolve_channel_entity
 
 
-def upsert_current_channel_preference(settings: Settings, db_path: Path) -> None:
+def upsert_current_channel_preference(
+    settings: Settings,
+    db_path: Path,
+    database: Optional[AppDatabase] = None,
+) -> None:
     channel_ref = (settings.channel or "").strip()
     if not channel_ref or channel_ref == "_":
         return
-    with AppDatabase(db_path) as db:
+    db_ctx = nullcontext(database) if database is not None else AppDatabase(db_path)
+    with db_ctx as db:
         existing = db.get_channel_preferences(channel_ref)
         db.upsert_channel_preferences(
             channel_ref=channel_ref,
@@ -81,8 +89,12 @@ def saved_channels_fallback(saved_channels: list[dict], message: str) -> tuple[b
     return True, message, items
 
 
-def collect_saved_channels_cached(db_path: Path) -> tuple[bool, str, list[dict]]:
-    with AppDatabase(db_path) as db:
+def collect_saved_channels_cached(
+    db_path: Path,
+    database: Optional[AppDatabase] = None,
+) -> tuple[bool, str, list[dict]]:
+    db_ctx = nullcontext(database) if database is not None else AppDatabase(db_path)
+    with db_ctx as db:
         saved_channels = db.list_channel_preferences()
         if not saved_channels:
             for state in db.list_channel_states():
@@ -139,8 +151,10 @@ async def collect_saved_channels_status(
     worker_busy: Callable[[], bool],
     auto_check_interval_seconds: int,
     only_due: bool = False,
+    database: Optional[AppDatabase] = None,
 ) -> tuple[bool, str, list[dict]]:
-    with AppDatabase(db_path) as db:
+    db_ctx = nullcontext(database) if database is not None else AppDatabase(db_path)
+    with db_ctx as db:
         saved_channels = db.list_channel_preferences()
         if not saved_channels:
             for state in db.list_channel_states():
@@ -195,20 +209,20 @@ async def collect_saved_channels_status(
             latest_audio_id = int(saved.get("latest_audio_id") or 0)
             error_text = ""
             last_state = {"last_message_id": 0, "last_file_path": ""}
-            with AppDatabase(db_path) as db_state:
-                last_state = db_state.get_channel_state_by_ref(channel_ref)
+            with db_ctx as db:
+                last_state = db.get_channel_state_by_ref(channel_ref)
             try:
                 entity = await resolve_channel_entity(client, channel_ref)
                 marked_channel_id = utils.get_peer_id(entity)
                 latest_audio_id = await latest_audio_message_id(client, entity)
-                with AppDatabase(db_path) as db_inner:
-                    last_message_id = db_inner.get_last_message_id_by_channel_ref(channel_ref)
+                with db_ctx as db:
+                    last_message_id = db.get_last_message_id_by_channel_ref(channel_ref)
                 has_new_audio = latest_audio_id > last_message_id if latest_audio_id > 0 else False
                 status = "Есть новые аудио" if has_new_audio else "Нет новых аудио"
                 channel_title = getattr(entity, "title", channel_title)
                 canonical_ref = str(marked_channel_id)
-                with AppDatabase(db_path) as db_inner:
-                    db_inner.upsert_channel_preferences(
+                with db_ctx as db:
+                    db.upsert_channel_preferences(
                         channel_ref=canonical_ref,
                         channel_id=marked_channel_id,
                         channel_title=channel_title,
@@ -218,7 +232,7 @@ async def collect_saved_channels_status(
                         auto_ftps=bool(saved.get("auto_ftps")),
                         cleanup_local=bool(saved.get("cleanup_local")),
                     )
-                    db_inner.update_channel_check_status(
+                    db.update_channel_check_status(
                         channel_ref=canonical_ref,
                         has_new_audio=has_new_audio,
                         latest_audio_id=latest_audio_id,
@@ -228,8 +242,8 @@ async def collect_saved_channels_status(
             except Exception as exc:
                 status = f"Ошибка проверки: {exc}"
                 error_text = str(exc)
-                with AppDatabase(db_path) as db_inner:
-                    db_inner.update_channel_check_status(
+                with db_ctx as db:
+                    db.update_channel_check_status(
                         channel_ref=channel_ref,
                         has_new_audio=False,
                         latest_audio_id=0,

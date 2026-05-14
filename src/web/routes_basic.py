@@ -55,7 +55,7 @@ def register_basic_routes(app, deps: dict) -> None:
             return deps["render_template"](request, deps["templates"], form, str(exc))
 
         deps["store_settings"](settings)
-        deps["upsert_current_channel_preference"](settings)
+        deps["upsert_current_channel_preference"](settings, database=db)
         preview_ok, preview_message, items = await deps["fetch_preview"](settings, database=db)
         deps["set_preview_cache"](items if preview_ok else [])
 
@@ -164,9 +164,9 @@ def register_basic_routes(app, deps: dict) -> None:
                 settings = deps["build_settings"](form, require_channel=False)
             except ValueError as exc:
                 return _json({"ok": False, "message": str(exc), "items": []}, status_code=400)
-            ok, message, items = await deps["collect_saved_channels_status"](settings)
+            ok, message, items = await deps["collect_saved_channels_status"](settings, database=db)
         else:
-            ok, message, items = deps["collect_saved_channels_cached"]()
+            ok, message, items = deps["collect_saved_channels_cached"](database=db)
         return _json({"ok": ok, "message": message, "items": items})
 
     @app.post("/channels_delete")

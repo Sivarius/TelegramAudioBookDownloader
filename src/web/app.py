@@ -147,16 +147,16 @@ def _clear_phone_code_hash() -> None:
     _clear_phone_code_hash_base(DB_PATH)
 
 
-def _upsert_current_channel_preference(settings: Settings) -> None:
-    channels_upsert_current_channel_preference(settings, DB_PATH)
+def _upsert_current_channel_preference(settings: Settings, database: Optional[AppDatabase] = None) -> None:
+    channels_upsert_current_channel_preference(settings, DB_PATH, database=database)
 
 
-def _collect_saved_channels_cached() -> tuple[bool, str, list[dict]]:
-    return channels_collect_saved_channels_cached(DB_PATH)
+def _collect_saved_channels_cached(database: Optional[AppDatabase] = None) -> tuple[bool, str, list[dict]]:
+    return channels_collect_saved_channels_cached(DB_PATH, database=database)
 
 
 async def _collect_saved_channels_status(
-    settings: Settings, only_due: bool = False
+    settings: Settings, only_due: bool = False, database: Optional[AppDatabase] = None
 ) -> tuple[bool, str, list[dict]]:
     return await channels_collect_saved_channels_status(
         settings=settings,
@@ -164,6 +164,7 @@ async def _collect_saved_channels_status(
         worker_busy=lambda: bool(worker_thread and worker_thread.is_alive()),
         auto_check_interval_seconds=AUTO_CHECK_INTERVAL_SECONDS,
         only_due=only_due,
+        database=database,
     )
 
 
