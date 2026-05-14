@@ -277,3 +277,125 @@ class TestProgressHooks:
         assert "upload_started" in events
         assert "uploading" in events
         assert "upload_done" in events
+
+
+class TestFtpsBranch:
+    def test_ftps_listing_cache(self, tmp_path: Path):
+        settings = _make_settings(tmp_path, use_sftp=False, use_ftps=True)
+        download_dir = tmp_path / "downloads" / "@test"
+        download_dir.mkdir(parents=True)
+        file_path = download_dir / "song.mp3"
+        file_path.write_bytes(b"mp3data")
+
+        db_path = tmp_path / "test.db"
+        from core.db import AppDatabase
+        with AppDatabase(db_path) as db:
+            db.upsert_channel_preferences(
+                channel_ref="@test", channel_id=123, channel_title="Test",
+                check_new=True, auto_download=False, auto_sftp=False, auto_ftps=False, cleanup_local=False,
+            )
+            db.mark_downloaded(
+                channel_id=123, message_id=1, file_path=str(file_path),
+            )
+
+        client = FakeSyncClient(settings)
+        client.name = "FTPS"
+        client.remote_channel_dir = "/remote/@test"
+        client._upload_calls.clear()
+
+        with patch("core.downloader_upload._build_remote_sync", return_value=client):
+            asyncio.run(run_remote_uploader(settings, db_path))
+
+        # Should reach FTPS listing cache branch
+        assert len(client._upload_calls) == 1
+
+    def test_ftps_no_sftp_no_files(self, tmp_path: Path):
+        settings = _make_settings(tmp_path, use_sftp=False, use_ftps=True)
+        download_dir = tmp_path / "downloads" / "@test"
+        download_dir.mkdir(parents=True)
+
+        db_path = tmp_path / "test.db"
+        from core.db import AppDatabase
+        with AppDatabase(db_path) as db:
+            db.upsert_channel_preferences(
+                channel_ref="@test", channel_id=123, channel_title="Test",
+                check_new=True, auto_download=False, auto_sftp=False, auto_ftps=False, cleanup_local=False,
+            )
+
+        client = FakeSyncClient(settings)
+        client.name = "FTPS"
+        client._upload_calls.clear()
+
+        statuses = []
+        with patch("core.downloader_upload._build_remote_sync", return_value=client):
+            asyncio.run(run_remote_uploader(settings, db_path, status_hook=statuses.append))
+
+        assert any(s.get("event") == "upload_done" for s in statuses)
+
+    def test_hash_build_failure(self, tmp_path: Path):
+        """File where _get_or_build_local_hash raises exception should still be processed."""
+        settings = _make_settings(tmp_path)
+        download_dir = tmp_path / "downloads" / "@test"
+        download_dir.mkdir(parents=True)
+        file_path = download_dir / "song.mp3"
+        file_path.write_bytes(b"mp3data")
+
+        db_path = tmp_path / "test.db"
+        from core.db import AppDatabase
+        with AppDatabase(db_path) as db:
+            db.upsert_channel_preferences(
+                channel_ref="@test", channel_id=123, channel_title="Test",
+                check_new=True, auto_download=False, auto_sftp=False, auto_ftps=False, cleanup_local=False,
+            )
+            db.mark_downloaded(
+                channel_id=123, message_id=1, file_path=str(file_path),
+            )
+
+        with patch("core.downloader_upload._get_or_build_local_hash", side_effect=OSError("hash fail")):
+            client = FakeSyncClient(settings)
+            with patch("core.downloader_upload._build_remote_sync", return_value=client):
+                statuses = []
+                asyncio.run(run_remote_uploader(settings, db_path, status_hook=statuses.append))
+
+        # Upload still proceeds after hash failure
+        assert any(s.get("event") == "upload_done" for s in statuses)
+
+    def test_timeout_with_non_recoverable(self, tmp_path: Path):
+        """Test non-recoverable error inside retry loop."""
+        settings = _make_settings(tmp_path)
+        download_dir = tmp_path / "downloads" / "@test"
+        download_dir.mkdir(parents=True)
+        file_path = download_dir / "song.mp3"
+        file_path.write_bytes(b"mp3data")
+
+        db_path = tmp_path / "test.db"
+        from core.db import AppDatabase
+        with AppDatabase(db_path) as db:
+            db.upsert_channel_preferences(
+                channel_ref="@test", channel_id=123, channel_title="Test",
+                check_new=True, auto_download=False, auto_sftp=False, auto_ftps=False, cleanup_local=False,
+            )
+            db.mark_downloaded(
+                channel_id=123, message_id=1, file_path=str(file_path),
+            )
+
+        client = FakeSyncClient(settings)
+        client._failures_remaining = 1
+
+        def raise_io_error(*args, **kw):
+            raise IOError("Broken pipe")
+
+        original_upload = client.upload_file_if_needed
+        def failing_upload(*args, **kw):
+            client._upload_calls.append(args)
+            if len(client._upload_calls) <= 1:
+                raise IOError("Broken pipe")
+            return original_upload(*args, **kw)
+        client.upload_file_if_needed = failing_upload
+
+        with patch("core.downloader_upload._build_remote_sync", return_value=client):
+            statuses = []
+            asyncio.run(run_remote_uploader(settings, db_path, status_hook=statuses.append))
+
+        # Should still upload after retry
+        assert any(s.get("event") == "upload_done" for s in statuses)
