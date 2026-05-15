@@ -6,6 +6,11 @@ from web.app import _start_worker
 
 
 class TestStartWorker:
+    def teardown_method(self, _method):
+        import web.app
+
+        web.app.worker_thread = None
+
     @patch("web.app.build_status_hook")
     @patch("web.app.run_worker_target")
     @patch("web.app._set_status")

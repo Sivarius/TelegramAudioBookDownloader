@@ -47,7 +47,7 @@ def web_client(test_db_path: Path, monkeypatch):
 
     # Purge previously imported app modules to pick up fresh mocks.
     for mod_name in list(sys.modules.keys()):
-        if mod_name in ("web", "web.app", "web.ops.telegram_ops", "web.ops.ftps_ops", "web.channels") or mod_name.startswith("web.ops."):
+        if mod_name == "web.app":
             sys.modules.pop(mod_name, None)
 
     patches = []
