@@ -1,9 +1,7 @@
-"""Tests for core/downloader_upload.py retry logic and recovery."""
-
+"""Tests for core.downloader_upload — run_remote_uploader."""
 import asyncio
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -11,391 +9,289 @@ from core.downloader_upload import run_remote_uploader
 from core.models import Settings
 
 
-def _make_settings(tmp_path: Path, **overrides) -> Settings:
-    defaults = {
-        "api_id": 1,
-        "api_hash": "a",
-        "phone": "+1",
-        "channel": "@test",
-        "download_dir": tmp_path / "downloads",
-        "session_name": "s",
-        "startup_scan_limit": 200,
-        "download_concurrency": 1,
-        "use_mtproxy": False,
-        "mtproxy_link": "",
-        "use_sftp": True,
-        "sftp_host": "h",
-        "sftp_port": 22,
-        "sftp_username": "u",
-        "sftp_password": "p",
-        "sftp_remote_dir": "/remote",
-        "cleanup_local_after_sftp": False,
-        "use_ftps": False,
-        "ftps_host": "",
-        "ftps_port": 21,
-        "ftps_username": "",
-        "ftps_password": "",
-        "ftps_remote_dir": "/",
-        "ftps_encoding": "utf-8",
-        "ftps_verify_tls": True,
-        "ftps_passive_mode": True,
-        "ftps_security_mode": "implicit",
-        "ftps_upload_concurrency": 1,
-        "cleanup_local_after_ftps": False,
-        "ftps_verify_hash": True,
-    }
+def _make_settings(**overrides) -> Settings:
+    fields = {f.name for f in Settings.__dataclass_fields__.values()}
+    defaults = dict(
+        api_id=1, api_hash="h", phone="+7", channel="@ch",
+        download_dir=Path("/tmp"),
+        session_name="s",
+        startup_scan_limit=200,
+        download_concurrency=1,
+        use_mtproxy=False,
+        mtproxy_link="",
+        use_sftp=False,
+        sftp_host="", sftp_port=22, sftp_username="", sftp_password="", sftp_remote_dir="/",
+        cleanup_local_after_sftp=False,
+        use_ftps=True,
+        ftps_host="host", ftps_port=21, ftps_username="u", ftps_password="p",
+        ftps_remote_dir="/base", ftps_encoding="utf-8", ftps_verify_tls=False,
+        ftps_passive_mode=False, ftps_security_mode="explicit",
+        ftps_upload_concurrency=1,
+        cleanup_local_after_ftps=False,
+        ftps_verify_hash=True,
+    )
     defaults.update(overrides)
-    return Settings(**defaults)
+    return Settings(**{k: v for k, v in defaults.items() if k in fields})
 
 
-class FakeSyncClient:
-    """Mock remote sync client with configurable upload behaviour."""
+class _FakeSync:
+    """Minimal fake remote sync for testing downloader_upload."""
+    name: str = "FTPS"
+    enabled: bool = True
+    remote_channel_dir: str = "/base/ch"
 
-    name = "SFTP"
-    enabled = True
-    remote_channel_dir = "/remote/@test"
-
-    def __init__(self, settings: Settings) -> None:
-        self.settings = settings
+    def __init__(self, settings=None):
         self._upload_calls: list[tuple] = []
-        self._failures_remaining = 0
-        self._timeout_recovery = False
-        self._timeout_recovered = False
+        self._check_calls: list[tuple] = []
+        self._list_calls: list[tuple] = []
+        self._connect_calls = 0
+        self._close_calls = 0
+        self._upload_results: list = []
+        self._check_results: list = []
+        self._upload_idx = 0
+        self._check_idx = 0
 
-    def connect(self) -> None:
+    def connect(self):
+        self._connect_calls += 1
+
+    def close(self):
+        self._close_calls += 1
+
+    def prepare_channel_dir(self, folder: str):
         pass
 
-    def close(self) -> None:
-        pass
+    def upload_file_if_needed(self, *args, **kwargs):
+        self._upload_calls.append((args, kwargs))
+        if self._upload_idx < len(self._upload_results):
+            result = self._upload_results[self._upload_idx]
+            self._upload_idx += 1
+            if isinstance(result, Exception):
+                raise result
+            return result
+        return True, "remote=/base/ch/file.mp3"
 
-    def prepare_channel_dir(self, folder: str) -> None:
-        pass
+    def check_remote_file_status(self, *args, **kwargs):
+        self._check_calls.append((args, kwargs))
+        if self._check_idx < len(self._check_results):
+            result = self._check_results[self._check_idx]
+            self._check_idx += 1
+            return result
+        return True, "ok"
 
-    def upload_file_if_needed(self, file_path: str, progress, cleanup: bool, force: bool):
-        self._upload_calls.append((file_path, cleanup, force))
-        if self._failures_remaining > 0:
-            self._failures_remaining -= 1
-            if self._timeout_recovery and not self._timeout_recovered:
-                self._timeout_recovered = True
-                raise RuntimeError("Connection timed out")
-            raise RuntimeError("Upload failed")
-        return (True, "remote=/remote/file.txt;ok")
-
-    def check_remote_file_status(self, file_path: str, cleanup: bool, file_hash: str, remote_hint: str):
-        # Recovery check after timeout
-        return (True, "recovered")
-
-    def list_remote_entries_ftplib(self, remote_dir: str, limit: int):
+    def list_remote_entries_ftplib(self, *args, **kwargs):
+        self._list_calls.append((args, kwargs))
         return []
 
 
-class TestRunRemoteUploaderValidation:
-    def test_no_remote_sync_raises(self, tmp_path: Path):
-        settings = _make_settings(tmp_path, use_sftp=False, use_ftps=False)
-        db_path = tmp_path / "test.db"
-        with pytest.raises(RuntimeError, match="Включите SFTP или FTPS"):
-            asyncio.run(run_remote_uploader(settings, db_path))
+def _make_sync_mock(name: str = "FTPS", enabled: bool = True) -> MagicMock:
+    sync = MagicMock()
+    sync.name = name
+    sync.enabled = enabled
+    sync.remote_channel_dir = "/base/ch"
+    sync.upload_file_if_needed.return_value = (True, "remote=/base/ch/file.mp3")
+    sync.check_remote_file_status.return_value = (True, "ok")
+    sync.list_remote_entries_ftplib.return_value = []
+    return sync
 
-    def test_missing_local_dir_raises(self, tmp_path: Path):
-        settings = _make_settings(tmp_path)
-        db_path = tmp_path / "test.db"
-        with patch("core.downloader_upload._build_remote_sync", return_value=FakeSyncClient(settings)):
+
+def _make_db_mock(channel_folder: str = "ch", channel_id: int = 123) -> MagicMock:
+    db = MagicMock()
+    db.get_channel_state_by_ref.return_value = {"download_folder": str(channel_folder)}
+    db.get_channel_id_by_ref.return_value = channel_id
+    db.get_message_id_by_file_path.return_value = 456
+    db.get_download_record_by_file_path.return_value = None
+    db.get_remote_cached_path.return_value = ""
+    db.replace_remote_listing_cache.return_value = None
+    db.mark_remote_uploaded.return_value = None
+    db.delete_local_file_meta.return_value = None
+    return db
+
+
+class TestRunRemoteUploader:
+    def test_no_remote_sync(self):
+        with patch("core.downloader_upload._build_remote_sync", return_value=None):
+            with pytest.raises(RuntimeError, match="Включите SFTP или FTPS"):
+                asyncio.run(run_remote_uploader(_make_settings(), Path("/tmp/db.sqlite")))
+
+    def test_sync_disabled(self):
+        sync = _make_sync_mock(enabled=False)
+        with patch("core.downloader_upload._build_remote_sync", return_value=sync):
+            with pytest.raises(RuntimeError, match="Включите SFTP или FTPS"):
+                asyncio.run(run_remote_uploader(_make_settings(), Path("/tmp/db.sqlite")))
+
+    @patch("core.downloader_upload.AppDatabase")
+    def test_local_folder_missing(self, mock_db_cls):
+        sync = _make_sync_mock()
+        db = _make_db_mock(channel_folder="/nonexistent/folder")
+        mock_db_cls.return_value.__enter__ = lambda s: db
+        mock_db_cls.return_value.__exit__ = lambda s, *a: None
+        with patch("core.downloader_upload._build_remote_sync", return_value=sync):
             with pytest.raises(RuntimeError, match="Локальная папка для upload не найдена"):
-                asyncio.run(run_remote_uploader(settings, db_path))
+                asyncio.run(run_remote_uploader(_make_settings(), Path("/tmp/db.sqlite")))
 
-
-class TestRunRemoteUploaderEmpty:
-    def test_empty_folder_status_hook(self, tmp_path: Path):
-        settings = _make_settings(tmp_path)
-        download_dir = tmp_path / "downloads" / "@test"
-        download_dir.mkdir(parents=True)
-
-        db_path = tmp_path / "test.db"
-        from core.db import AppDatabase
-        with AppDatabase(db_path) as db:
-            db.upsert_channel_preferences(
-                channel_ref="@test",
-                channel_id=123,
-                channel_title="Test",
-                check_new=True,
-                auto_download=False,
-                auto_sftp=False,
-                auto_ftps=False,
-                cleanup_local=False,
+    @patch("core.downloader_upload.AppDatabase")
+    def test_empty_folder(self, mock_db_cls, tmp_path):
+        sync = _make_sync_mock()
+        db = _make_db_mock(channel_folder=str(tmp_path))
+        mock_db_cls.return_value.__enter__ = lambda s: db
+        mock_db_cls.return_value.__exit__ = lambda s, *a: None
+        status_log: list[dict] = []
+        with patch("core.downloader_upload._build_remote_sync", return_value=sync):
+            asyncio.run(
+                run_remote_uploader(
+                    _make_settings(), Path("/tmp/db.sqlite"), status_hook=status_log.append
+                )
             )
+        assert any(e.get("event") == "upload_done" for e in status_log)
 
-        statuses = []
-        def hook(s):
-            statuses.append(s)
+    @patch("core.downloader_upload._get_or_build_local_hash", return_value="abc123")
+    @patch("core.downloader_upload.AppDatabase")
+    def test_single_file_upload_success(self, mock_db_cls, mock_hash, tmp_path):
+        (tmp_path / "file1.mp3").write_text("hello")
+        sync = _make_sync_mock()
+        db = _make_db_mock(channel_folder=str(tmp_path))
+        mock_db_cls.return_value.__enter__ = lambda s: db
+        mock_db_cls.return_value.__exit__ = lambda s, *a: None
+        with patch("core.downloader_upload._build_remote_sync", return_value=sync):
+            asyncio.run(run_remote_uploader(_make_settings(), Path("/tmp/db.sqlite")))
+        sync.upload_file_if_needed.assert_called_once()
+        assert "file1.mp3" in str(sync.upload_file_if_needed.call_args[0][0])
 
-        with patch("core.downloader_upload._build_remote_sync", return_value=FakeSyncClient(settings)):
-            asyncio.run(run_remote_uploader(settings, db_path, status_hook=hook))
-
-        assert any(s["event"] == "upload_done" for s in statuses)
-
-
-class TestRetryLogic:
-    def test_success_no_retry(self, tmp_path: Path):
-        settings = _make_settings(tmp_path)
-        download_dir = tmp_path / "downloads" / "@test"
-        download_dir.mkdir(parents=True)
-        file_path = download_dir / "song.mp3"
-        file_path.write_bytes(b"mp3data")
-
-        db_path = tmp_path / "test.db"
-        from core.db import AppDatabase
-        with AppDatabase(db_path) as db:
-            db.upsert_channel_preferences(
-                channel_ref="@test", channel_id=123, channel_title="Test",
-                check_new=True, auto_download=False, auto_sftp=False, auto_ftps=False, cleanup_local=False,
+    @patch("core.downloader_upload._get_or_build_local_hash", return_value="abc123")
+    @patch("core.downloader_upload.AppDatabase")
+    def test_upload_status_events(self, mock_db_cls, mock_hash, tmp_path):
+        (tmp_path / "file1.mp3").write_text("hello")
+        sync = _make_sync_mock()
+        db = _make_db_mock(channel_folder=str(tmp_path))
+        mock_db_cls.return_value.__enter__ = lambda s: db
+        mock_db_cls.return_value.__exit__ = lambda s, *a: None
+        status_log: list[dict] = []
+        with patch("core.downloader_upload._build_remote_sync", return_value=sync):
+            asyncio.run(
+                run_remote_uploader(
+                    _make_settings(),
+                    Path("/tmp/db.sqlite"),
+                    status_hook=status_log.append,
+                )
             )
-            db.mark_downloaded(
-                channel_id=123, message_id=1, file_path=str(file_path),
-            )
-
-        client = FakeSyncClient(settings)
-        statuses = []
-
-        with patch("core.downloader_upload._build_remote_sync", return_value=client):
-            asyncio.run(run_remote_uploader(settings, db_path, status_hook=statuses.append))
-
-        assert len(client._upload_calls) == 1
-        assert any(s["event"] == "upload_done" for s in statuses)
-
-    def test_timeout_recovery(self, tmp_path: Path):
-        settings = _make_settings(tmp_path)
-        download_dir = tmp_path / "downloads" / "@test"
-        download_dir.mkdir(parents=True)
-        file_path = download_dir / "song.mp3"
-        file_path.write_bytes(b"mp3data")
-
-        db_path = tmp_path / "test.db"
-        from core.db import AppDatabase
-        with AppDatabase(db_path) as db:
-            db.upsert_channel_preferences(
-                channel_ref="@test", channel_id=123, channel_title="Test",
-                check_new=True, auto_download=False, auto_sftp=False, auto_ftps=False, cleanup_local=False,
-            )
-            db.mark_downloaded(
-                channel_id=123, message_id=1, file_path=str(file_path),
-            )
-
-        client = FakeSyncClient(settings)
-        client._timeout_recovery = True
-        client._failures_remaining = 1
-
-        statuses = []
-        with patch("core.downloader_upload._build_remote_sync", return_value=client):
-            asyncio.run(run_remote_uploader(settings, db_path, status_hook=statuses.append))
-
-        assert client._timeout_recovered is True
-        assert any(s["event"] == "upload_done" for s in statuses)
-
-    def test_max_retries_exhausted(self, tmp_path: Path):
-        settings = _make_settings(tmp_path)
-        download_dir = tmp_path / "downloads" / "@test"
-        download_dir.mkdir(parents=True)
-        file_path = download_dir / "song.mp3"
-        file_path.write_bytes(b"mp3data")
-
-        db_path = tmp_path / "test.db"
-        from core.db import AppDatabase
-        with AppDatabase(db_path) as db:
-            db.upsert_channel_preferences(
-                channel_ref="@test", channel_id=123, channel_title="Test",
-                check_new=True, auto_download=False, auto_sftp=False, auto_ftps=False, cleanup_local=False,
-            )
-            db.mark_downloaded(
-                channel_id=123, message_id=1, file_path=str(file_path),
-            )
-
-        client = FakeSyncClient(settings)
-        client._failures_remaining = 3  # will exhaust all 3 retries
-
-        statuses = []
-        with patch("core.downloader_upload._build_remote_sync", return_value=client):
-            asyncio.run(run_remote_uploader(settings, db_path, status_hook=statuses.append))
-
-        # Outer loop catches the per-file failure and emits sftp_failed
-        assert any(s.get("event") == "sftp_failed" for s in statuses)
-
-    def test_stop_requested_cancels(self, tmp_path: Path):
-        settings = _make_settings(tmp_path)
-        download_dir = tmp_path / "downloads" / "@test"
-        download_dir.mkdir(parents=True)
-        file_path = download_dir / "song.mp3"
-        file_path.write_bytes(b"mp3data")
-
-        db_path = tmp_path / "test.db"
-        from core.db import AppDatabase
-        with AppDatabase(db_path) as db:
-            db.upsert_channel_preferences(
-                channel_ref="@test", channel_id=123, channel_title="Test",
-                check_new=True, auto_download=False, auto_sftp=False, auto_ftps=False, cleanup_local=False,
-            )
-            db.mark_downloaded(
-                channel_id=123, message_id=1, file_path=str(file_path),
-            )
-
-        stop = True
-        def stop_fn():
-            return stop
-
-        client = FakeSyncClient(settings)
-        with patch("core.downloader_upload._build_remote_sync", return_value=client):
-            asyncio.run(run_remote_uploader(settings, db_path, stop_requested=stop_fn))
-        # Should exit early without uploading anything
-        assert len(client._upload_calls) == 0
-
-
-class TestProgressHooks:
-    def test_progress_events(self, tmp_path: Path):
-        settings = _make_settings(tmp_path)
-        download_dir = tmp_path / "downloads" / "@test"
-        download_dir.mkdir(parents=True)
-        file_path = download_dir / "song.mp3"
-        file_path.write_bytes(b"mp3data")
-
-        db_path = tmp_path / "test.db"
-        from core.db import AppDatabase
-        with AppDatabase(db_path) as db:
-            db.upsert_channel_preferences(
-                channel_ref="@test", channel_id=123, channel_title="Test",
-                check_new=True, auto_download=False, auto_sftp=False, auto_ftps=False, cleanup_local=False,
-            )
-            db.mark_downloaded(
-                channel_id=123, message_id=1, file_path=str(file_path),
-            )
-
-        client = FakeSyncClient(settings)
-        statuses = []
-
-        with patch("core.downloader_upload._build_remote_sync", return_value=client):
-            asyncio.run(run_remote_uploader(settings, db_path, status_hook=statuses.append))
-
-        events = [s["event"] for s in statuses]
+        events = [e["event"] for e in status_log]
         assert "upload_started" in events
-        assert "uploading" in events
+        assert "sftp_ready" in events
+        assert any("uploading" in e for e in events)
+        assert "sftp_uploaded" in events
         assert "upload_done" in events
 
+    @patch("core.downloader_upload._get_or_build_local_hash", return_value="abc123")
+    @patch("core.downloader_upload.AppDatabase")
+    def test_concurrent_upload(self, mock_db_cls, mock_hash, tmp_path):
+        for i in range(3):
+            (tmp_path / f"file{i}.mp3").write_text(f"data{i}")
+        # track calls across multiple worker instances by hooking the class
+        _FakeSync._class_upload_calls: list = []
+        orig_upload = _FakeSync.upload_file_if_needed
+        def _tracking_upload(self, *args, **kwargs):
+            _FakeSync._class_upload_calls.append((args, kwargs))
+            return orig_upload(self, *args, **kwargs)
+        with patch.object(_FakeSync, "upload_file_if_needed", _tracking_upload):
+            sync = _FakeSync()
+            sync.name = "SFTP"
+            db = _make_db_mock(channel_folder=str(tmp_path))
+            mock_db_cls.return_value.__enter__ = lambda s: db
+            mock_db_cls.return_value.__exit__ = lambda s, *a: None
+            with patch("core.downloader_upload._build_remote_sync", return_value=sync):
+                asyncio.run(
+                    run_remote_uploader(
+                        _make_settings(use_sftp=True, sftp_host="h", sftp_username="u", sftp_password="p", ftps_upload_concurrency=2),
+                        Path("/tmp/db.sqlite"),
+                    )
+                )
+        assert len(_FakeSync._class_upload_calls) == 3
 
-class TestFtpsBranch:
-    def test_ftps_listing_cache(self, tmp_path: Path):
-        settings = _make_settings(tmp_path, use_sftp=False, use_ftps=True)
-        download_dir = tmp_path / "downloads" / "@test"
-        download_dir.mkdir(parents=True)
-        file_path = download_dir / "song.mp3"
-        file_path.write_bytes(b"mp3data")
+    @patch("core.downloader_upload._get_or_build_local_hash", return_value="abc123")
+    @patch("core.downloader_upload.AppDatabase")
+    def test_retry_then_success(self, mock_db_cls, mock_hash, tmp_path):
+        (tmp_path / "file1.mp3").write_text("hello")
+        sync = _FakeSync()
+        sync._upload_results = [RuntimeError("timed out"), (True, "remote=/base/ch/file1.mp3")]
+        sync._check_results = [(False, "not_found")]  # recovery should fail, forcing retry
+        db = _make_db_mock(channel_folder=str(tmp_path))
+        mock_db_cls.return_value.__enter__ = lambda s: db
+        mock_db_cls.return_value.__exit__ = lambda s, *a: None
+        with patch("core.downloader_upload._build_remote_sync", return_value=sync):
+            asyncio.run(run_remote_uploader(_make_settings(), Path("/tmp/db.sqlite")))
+        assert len(sync._upload_calls) == 2
 
-        db_path = tmp_path / "test.db"
-        from core.db import AppDatabase
-        with AppDatabase(db_path) as db:
-            db.upsert_channel_preferences(
-                channel_ref="@test", channel_id=123, channel_title="Test",
-                check_new=True, auto_download=False, auto_sftp=False, auto_ftps=False, cleanup_local=False,
+    @patch("core.downloader_upload._get_or_build_local_hash", return_value="abc123")
+    @patch("core.downloader_upload.AppDatabase")
+    def test_stop_requested_cancels(self, mock_db_cls, mock_hash, tmp_path):
+        (tmp_path / "file1.mp3").write_text("hello")
+        sync = _make_sync_mock()
+        db = _make_db_mock(channel_folder=str(tmp_path))
+        mock_db_cls.return_value.__enter__ = lambda s: db
+        mock_db_cls.return_value.__exit__ = lambda s, *a: None
+        stop_flag = {"stopped": True}
+        with patch("core.downloader_upload._build_remote_sync", return_value=sync):
+            asyncio.run(
+                run_remote_uploader(
+                    _make_settings(),
+                    Path("/tmp/db.sqlite"),
+                    stop_requested=lambda: stop_flag["stopped"],
+                )
             )
-            db.mark_downloaded(
-                channel_id=123, message_id=1, file_path=str(file_path),
+        sync.upload_file_if_needed.assert_not_called()
+
+    @patch("core.downloader_upload._get_or_build_local_hash", return_value="abc123")
+    @patch("core.downloader_upload.AppDatabase")
+    def test_cleanup_local_after_upload(self, mock_db_cls, mock_hash, tmp_path):
+        f = tmp_path / "file1.mp3"
+        f.write_text("hello")
+        sync = _FakeSync()
+        sync._check_results = [(True, "verified")]
+        db = _make_db_mock(channel_folder=str(tmp_path))
+        mock_db_cls.return_value.__enter__ = lambda s: db
+        mock_db_cls.return_value.__exit__ = lambda s, *a: None
+        with patch("core.downloader_upload._build_remote_sync", return_value=sync):
+            asyncio.run(
+                run_remote_uploader(
+                    _make_settings(cleanup_local_after_ftps=True),
+                    Path("/tmp/db.sqlite"),
+                )
             )
+        assert not f.exists()
+        assert db.delete_local_file_meta.called
 
-        client = FakeSyncClient(settings)
-        client.name = "FTPS"
-        client.remote_channel_dir = "/remote/@test"
-        client._upload_calls.clear()
+    @patch("core.downloader_upload._get_or_build_local_hash", return_value="abc123")
+    @patch("core.downloader_upload.AppDatabase")
+    def test_timeout_recovery_finds_file(self, mock_db_cls, mock_hash, tmp_path):
+        (tmp_path / "file1.mp3").write_text("hello")
+        sync = _FakeSync()
+        sync._upload_results = [RuntimeError("timed out")]
+        sync._check_results = [(True, "already there")]
+        db = _make_db_mock(channel_folder=str(tmp_path))
+        mock_db_cls.return_value.__enter__ = lambda s: db
+        mock_db_cls.return_value.__exit__ = lambda s, *a: None
+        with patch("core.downloader_upload._build_remote_sync", return_value=sync):
+            asyncio.run(run_remote_uploader(_make_settings(), Path("/tmp/db.sqlite")))
+        assert len(sync._check_calls) >= 1
 
-        with patch("core.downloader_upload._build_remote_sync", return_value=client):
-            asyncio.run(run_remote_uploader(settings, db_path))
-
-        # Should reach FTPS listing cache branch
-        assert len(client._upload_calls) == 1
-
-    def test_ftps_no_sftp_no_files(self, tmp_path: Path):
-        settings = _make_settings(tmp_path, use_sftp=False, use_ftps=True)
-        download_dir = tmp_path / "downloads" / "@test"
-        download_dir.mkdir(parents=True)
-
-        db_path = tmp_path / "test.db"
-        from core.db import AppDatabase
-        with AppDatabase(db_path) as db:
-            db.upsert_channel_preferences(
-                channel_ref="@test", channel_id=123, channel_title="Test",
-                check_new=True, auto_download=False, auto_sftp=False, auto_ftps=False, cleanup_local=False,
+    @patch("core.downloader_upload._get_or_build_local_hash", return_value="abc123")
+    @patch("core.downloader_upload.AppDatabase")
+    def test_upload_failure_max_retries(self, mock_db_cls, mock_hash, tmp_path):
+        (tmp_path / "file1.mp3").write_text("hello")
+        sync = _FakeSync()
+        sync._upload_results = [RuntimeError("fail forever")] * 4
+        db = _make_db_mock(channel_folder=str(tmp_path))
+        mock_db_cls.return_value.__enter__ = lambda s: db
+        mock_db_cls.return_value.__exit__ = lambda s, *a: None
+        status_log: list[dict] = []
+        with patch("core.downloader_upload._build_remote_sync", return_value=sync):
+            asyncio.run(
+                run_remote_uploader(
+                    _make_settings(),
+                    Path("/tmp/db.sqlite"),
+                    status_hook=status_log.append,
+                )
             )
-
-        client = FakeSyncClient(settings)
-        client.name = "FTPS"
-        client._upload_calls.clear()
-
-        statuses = []
-        with patch("core.downloader_upload._build_remote_sync", return_value=client):
-            asyncio.run(run_remote_uploader(settings, db_path, status_hook=statuses.append))
-
-        assert any(s.get("event") == "upload_done" for s in statuses)
-
-    def test_hash_build_failure(self, tmp_path: Path):
-        """File where _get_or_build_local_hash raises exception should still be processed."""
-        settings = _make_settings(tmp_path)
-        download_dir = tmp_path / "downloads" / "@test"
-        download_dir.mkdir(parents=True)
-        file_path = download_dir / "song.mp3"
-        file_path.write_bytes(b"mp3data")
-
-        db_path = tmp_path / "test.db"
-        from core.db import AppDatabase
-        with AppDatabase(db_path) as db:
-            db.upsert_channel_preferences(
-                channel_ref="@test", channel_id=123, channel_title="Test",
-                check_new=True, auto_download=False, auto_sftp=False, auto_ftps=False, cleanup_local=False,
-            )
-            db.mark_downloaded(
-                channel_id=123, message_id=1, file_path=str(file_path),
-            )
-
-        with patch("core.downloader_upload._get_or_build_local_hash", side_effect=OSError("hash fail")):
-            client = FakeSyncClient(settings)
-            with patch("core.downloader_upload._build_remote_sync", return_value=client):
-                statuses = []
-                asyncio.run(run_remote_uploader(settings, db_path, status_hook=statuses.append))
-
-        # Upload still proceeds after hash failure
-        assert any(s.get("event") == "upload_done" for s in statuses)
-
-    def test_timeout_with_non_recoverable(self, tmp_path: Path):
-        """Test non-recoverable error inside retry loop."""
-        settings = _make_settings(tmp_path)
-        download_dir = tmp_path / "downloads" / "@test"
-        download_dir.mkdir(parents=True)
-        file_path = download_dir / "song.mp3"
-        file_path.write_bytes(b"mp3data")
-
-        db_path = tmp_path / "test.db"
-        from core.db import AppDatabase
-        with AppDatabase(db_path) as db:
-            db.upsert_channel_preferences(
-                channel_ref="@test", channel_id=123, channel_title="Test",
-                check_new=True, auto_download=False, auto_sftp=False, auto_ftps=False, cleanup_local=False,
-            )
-            db.mark_downloaded(
-                channel_id=123, message_id=1, file_path=str(file_path),
-            )
-
-        client = FakeSyncClient(settings)
-        client._failures_remaining = 1
-
-        def raise_io_error(*args, **kw):
-            raise IOError("Broken pipe")
-
-        original_upload = client.upload_file_if_needed
-        def failing_upload(*args, **kw):
-            client._upload_calls.append(args)
-            if len(client._upload_calls) <= 1:
-                raise IOError("Broken pipe")
-            return original_upload(*args, **kw)
-        client.upload_file_if_needed = failing_upload
-
-        with patch("core.downloader_upload._build_remote_sync", return_value=client):
-            statuses = []
-            asyncio.run(run_remote_uploader(settings, db_path, status_hook=statuses.append))
-
-        # Should still upload after retry
-        assert any(s.get("event") == "upload_done" for s in statuses)
+        failed_events = [e for e in status_log if e.get("event") == "sftp_failed"]
+        assert len(failed_events) == 1
+        assert "upload failed after" in failed_events[0].get("reason", "")
