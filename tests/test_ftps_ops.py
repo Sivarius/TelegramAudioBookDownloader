@@ -81,6 +81,46 @@ class TestFetchFtpsPreview:
         assert "error" in msg.lower() or "connection refused" in msg.lower()
         assert items == []
 
+    @patch("web.ops.ftps_ops.FTPSSync", spec=FTPSSync)
+    def test_channel_dir_empty_fallback_base(self, mock_cls) -> None:
+        sync = MagicMock(spec=FTPSSync)
+        sync.list_remote_entries.side_effect = [
+            [{"name": "other.mp3", "type": "file", "size": 1000}],
+            [],  # channel empty
+        ]
+        mock_cls.return_value = sync
+        db = MagicMock()
+        db.get_channel_state_by_ref.return_value = {}
+        settings = _make_settings()
+        ok, msg, items = asyncio.run(fetch_ftps_preview(settings, database=db))
+        assert ok is True
+        assert any(i.get("scope") == "base" for i in items)
+
+    @patch("web.ops.ftps_ops.FTPSSync", spec=FTPSSync)
+    def test_base_empty_info_rows(self, mock_cls) -> None:
+        sync = MagicMock(spec=FTPSSync)
+        sync.list_remote_entries.return_value = []
+        mock_cls.return_value = sync
+        db = MagicMock()
+        db.get_channel_state_by_ref.return_value = {}
+        settings = _make_settings()
+        ok, msg, items = asyncio.run(fetch_ftps_preview(settings, database=db))
+        assert ok is True
+        assert any(i.get("type") == "info" for i in items)
+        assert "cwd entries" in msg.lower() or any("cwd entries" in str(i.get("name", "")) for i in items)
+
+    @patch("web.ops.ftps_ops.FTPSSync", spec=FTPSSync)
+    def test_close_exception_ignored(self, mock_cls) -> None:
+        sync = MagicMock(spec=FTPSSync)
+        sync.list_remote_entries.return_value = [{"name": "a.mp3", "type": "file"}]
+        sync.close.side_effect = RuntimeError("close boom")
+        mock_cls.return_value = sync
+        db = MagicMock()
+        db.get_channel_state_by_ref.return_value = {}
+        settings = _make_settings()
+        ok, msg, items = asyncio.run(fetch_ftps_preview(settings, database=db))
+        assert ok is True  # close exception should not leak
+
 
 class TestFtpsAuditSelectedChannel:
     @patch("web.ops.ftps_ops.create_telegram_client")
@@ -159,3 +199,88 @@ class TestFtpsAuditSelectedChannel:
         ))
         assert ok is True, f"Got ok={ok}, msg={msg}"
         assert "проверено" in msg
+
+    @patch("web.ops.ftps_ops.create_telegram_client")
+    @patch("web.ops.ftps_ops.resolve_channel_entity", new_callable=AsyncMock, return_value=MagicMock(title="Ch", id=123))
+    @patch("web.ops.ftps_ops.utils.get_peer_id", return_value=123)
+    @patch("web.ops.ftps_ops.FTPSSync", spec=FTPSSync)
+    def test_cleanup_local_after_ftps(self, mock_cls, _gpi, _rce, ctc, tmp_path: Path) -> None:
+        ctc.return_value = _fake_client(authorized=True)
+
+        sync = MagicMock(spec=FTPSSync)
+        sync.check_remote_file_status.return_value = (True, "remote=/base/ch/f.mp3; verified=True")
+        mock_cls.return_value = sync
+
+        f = tmp_path / "f.mp3"
+        f.write_bytes(b"x")
+
+        db = MagicMock()
+        db.list_downloads_by_channel.return_value = [
+            {"file_path": str(f), "message_id": 1},
+        ]
+        db.get_channel_state_by_ref.return_value = {}
+        db.get_remote_cached_path.return_value = ""
+        db.get_local_file_meta_by_path.return_value = None
+
+        settings = _make_settings(channel="@ch", cleanup_local_after_ftps=True)
+        ok, msg = asyncio.run(ftps_audit_selected_channel(
+            settings, database=db, set_status=lambda **kw: None, worker_status={}
+        ))
+        assert ok is True
+        assert not f.exists()
+        assert db.delete_local_file_meta.called
+
+    @patch("web.ops.ftps_ops.create_telegram_client")
+    @patch("web.ops.ftps_ops.resolve_channel_entity", new_callable=AsyncMock, return_value=MagicMock(title="Ch", id=123))
+    @patch("web.ops.ftps_ops.utils.get_peer_id", return_value=123)
+    @patch("web.ops.ftps_ops.FTPSSync", spec=FTPSSync)
+    def test_remote_missing(self, mock_cls, _gpi, _rce, ctc, tmp_path: Path) -> None:
+        ctc.return_value = _fake_client(authorized=True)
+
+        sync = MagicMock(spec=FTPSSync)
+        sync.check_remote_file_status.return_value = (False, "remote_missing")
+        mock_cls.return_value = sync
+
+        f = tmp_path / "f.mp3"
+        f.write_bytes(b"x")
+
+        db = MagicMock()
+        db.list_downloads_by_channel.return_value = [
+            {"file_path": str(f), "message_id": 1},
+        ]
+        db.get_channel_state_by_ref.return_value = {}
+        db.get_remote_cached_path.return_value = ""
+        db.get_local_file_meta_by_path.return_value = None
+
+        settings = _make_settings(channel="@ch")
+        ok, msg = asyncio.run(ftps_audit_selected_channel(
+            settings, database=db, set_status=lambda **kw: None, worker_status={}
+        ))
+        assert ok is True
+        assert "отсутствуют на сервере" in msg
+
+    @patch("web.ops.ftps_ops.create_telegram_client")
+    @patch("web.ops.ftps_ops.FTPSSync", spec=FTPSSync)
+    def test_exception_caught(self, mock_cls, ctc) -> None:
+        ctc.side_effect = RuntimeError("client boom")
+
+        status_calls: list[dict] = []
+        def _set_status(**kw):
+            status_calls.append(kw)
+
+        settings = _make_settings()
+        with pytest.raises(RuntimeError, match="client boom"):
+            asyncio.run(ftps_audit_selected_channel(
+                settings, database=MagicMock(), set_status=_set_status, worker_status={}
+            ))
+
+    @patch("web.ops.ftps_ops.create_telegram_client")
+    @patch("web.ops.ftps_ops.FTPSSync", spec=FTPSSync)
+    def test_channel_ref_empty(self, mock_cls, ctc) -> None:
+        settings = _make_settings(channel="_")
+        ok, msg = asyncio.run(ftps_audit_selected_channel(
+            settings, database=MagicMock(), set_status=lambda **kw: None, worker_status={}
+        ))
+        assert ok is False
+        assert "Укажите CHANNEL_ID" in msg
+        ctc.assert_not_called()
