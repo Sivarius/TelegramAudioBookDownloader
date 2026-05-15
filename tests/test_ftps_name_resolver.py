@@ -22,7 +22,7 @@ def _make_sync(**overrides):
     sync._extract_chapter_token = lambda n: "".join(filter(str.isdigit, n)) or None
     sync._list_names_async = MagicMock(return_value={"async_names"})
     sync._list_timeout_seconds = MagicMock(return_value=5)
-    sync._list_dir_detailed_ftplib_sync = MagicMock(return_value=([], ""))
+    sync.list_dir_detailed_ftplib_sync = MagicMock(return_value=([], ""))
     sync._run = MagicMock(return_value={})
     for k, v in overrides.items():
         setattr(sync, k, v)
@@ -76,7 +76,7 @@ class TestGetRemoteListingNames:
 
     def test_fallback_to_ftplib(self):
         sync = _make_sync(_remote_file_names=set(), _run=MagicMock(return_value=set()))
-        sync._list_dir_detailed_ftplib_sync.return_value = (
+        sync.list_dir_detailed_ftplib_sync.return_value = (
             [{"name": "fallback.mp3"}, {"name": ""}],
             "ftplib",
         )
@@ -125,7 +125,7 @@ class TestFuzzyRemoteCandidatesInDir:
 
     def test_fallback_to_ftplib(self):
         sync = _make_sync(_run=MagicMock(return_value=set()))
-        sync._list_dir_detailed_ftplib_sync.return_value = (
+        sync.list_dir_detailed_ftplib_sync.return_value = (
             [{"name": "fb.mp3"}],
             "ftplib",
         )
@@ -167,7 +167,7 @@ class TestSiblingChannelDirs:
     def test_fallback_to_ftplib(self):
         sync = _make_sync(
             _run=MagicMock(return_value=[]),
-            _list_dir_detailed_ftplib_sync=MagicMock(
+            list_dir_detailed_ftplib_sync=MagicMock(
                 return_value=([{"name": "fallback", "type": "dir"}], "ftplib")
             ),
         )

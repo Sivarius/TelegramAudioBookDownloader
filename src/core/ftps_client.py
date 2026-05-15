@@ -1,6 +1,7 @@
 import asyncio
 import ftplib
 import hashlib
+import logging
 import os
 import posixpath
 import re
@@ -534,6 +535,308 @@ class FTPSSync:
             if not exists:
                 await self._client.make_directory(target, parents=True)
 
+    def _get_ftplib_client(self) -> ftplib.FTP_TLS:
+        """Return cached ftplib client; reconnect if stale."""
+        if self._ftplib_client:
+            try:
+                self._ftplib_client.voidcmd("NOOP")
+                return self._ftplib_client
+            except Exception:
+                self._close_ftplib_client()
+        self._ftplib_client = self._connect_ftplib_explicit()
+        return self._ftplib_client
+
+    def _close_ftplib_client(self) -> None:
+        """Gracefully close ftplib client."""
+        if not self._ftplib_client:
+            return
+        try:
+            self._ftplib_client.quit()
+        except Exception:
+            try:
+                self._ftplib_client.close()
+            except Exception:
+                pass
+        self._ftplib_client = None
+
+    def _connect_ftplib_explicit(self) -> ftplib.FTP_TLS:
+        """Build a fresh ftplib FTPS client (explicit TLS)."""
+        if self.settings.ftps_security_mode != "explicit":
+            raise RuntimeError("ftplib fallback supports explicit FTPS mode only.")
+        context = self._build_ssl_context()
+        encoding = (self.settings.ftps_encoding or "auto").strip().lower()
+        if encoding == "auto":
+            encoding = "utf-8"
+        client = ftplib.FTP_TLS(
+            timeout=self._timeout_seconds(),
+            context=context,
+            encoding=encoding,
+        )
+        client.connect(
+            host=self.settings.ftps_host,
+            port=self.settings.ftps_port,
+            timeout=self._timeout_seconds(),
+        )
+        client.auth()
+        client.login(
+            user=self.settings.ftps_username,
+            passwd=self.settings.ftps_password or "",
+        )
+        client.prot_p()
+        client.set_pasv(True)
+        return client
+
+    def _check_remote_file_status_ftplib(
+        self,
+        local_file_path: str,
+        remote_path: str,
+        verify_hash: bool = False,
+        local_hash: str = "",
+    ) -> tuple[bool, str]:
+        """Check remote file via ftplib fallback (used by status checker)."""
+        try:
+            client = self._get_ftplib_client()
+        except Exception as exc:
+            return False, f"remote_missing; remote={remote_path}; ftplib_connect_failed={exc}"
+        try:
+            local_size = os.path.getsize(local_file_path)
+            remote_size = -1
+            try:
+                size_value = client.size(remote_path)
+                if size_value is not None:
+                    remote_size = int(size_value)
+            except Exception:
+                remote_size = -1
+            if remote_size < 0:
+                return False, f"remote_missing; remote={remote_path}"
+            size_match = int(remote_size) == int(local_size)
+            hash_match = True
+            should_verify_hash = bool(verify_hash and self.settings.ftps_verify_hash)
+            if should_verify_hash and size_match:
+                local_hash_value = local_hash.strip() if local_hash else self._sha256_local(local_file_path)
+                digest = hashlib.sha256()
+
+                def _consume(data: bytes) -> None:
+                    digest.update(data)
+
+                client.retrbinary(f"RETR {remote_path}", _consume, blocksize=1024 * 256)
+                remote_hash = digest.hexdigest()
+                hash_match = local_hash_value == remote_hash
+            verified = size_match and hash_match
+            if verified:
+                return (
+                    True,
+                    f"remote={remote_path}; size_match={size_match}; hash_match={hash_match}; verified=True",
+                )
+            return (
+                False,
+                f"remote_present_mismatch; remote={remote_path}; size_match={size_match}; hash_match={hash_match}",
+            )
+        except Exception as exc:
+            self._close_ftplib_client()
+            text = str(exc).lower()
+            if "550" in text or "not found" in text:
+                return False, f"remote_missing; remote={remote_path}"
+            return False, f"remote_missing; remote={remote_path}; ftplib_check_failed={exc}"
+
+    def _upload_via_ftplib_sync(
+        self,
+        local_file_path: str,
+        remote_path: str,
+        progress_callback: Optional[Callable[[int, int], None]],
+        total_size: int,
+    ) -> None:
+        """Transfer file via ftplib fallback."""
+        client = self._get_ftplib_client()
+        sent = 0
+
+        def _cb(chunk: bytes) -> None:
+            nonlocal sent
+            sent += len(chunk)
+            if progress_callback:
+                progress_callback(min(sent, total_size), total_size)
+
+        try:
+            with open(local_file_path, "rb") as file_obj:
+                client.storbinary(
+                    f"STOR {remote_path}",
+                    file_obj,
+                    blocksize=1024 * 256,
+                    callback=_cb,
+                )
+        except Exception:
+            self._close_ftplib_client()
+            raise
+
+    async def _check_remote_file_status_ftplib_with_timeout(
+        self,
+        local_file_path: str,
+        remote_path: str,
+        verify_hash: bool,
+        local_hash: str,
+        timeout: int = 45,
+    ) -> tuple[bool, str]:
+        return await asyncio.wait_for(
+            asyncio.to_thread(
+                self._check_remote_file_status_ftplib,
+                local_file_path,
+                remote_path,
+                verify_hash,
+                local_hash,
+            ),
+            timeout=timeout,
+        )
+
+    async def _upload_file_if_needed_async(
+        self,
+        local_file_path: str,
+        remote_path: str,
+        progress_callback: Optional[Callable[[int, int], None]],
+        verify_hash: bool,
+        force_upload: bool,
+    ) -> tuple[bool, str]:
+        """Core upload logic (was `upload_file_if_needed_async_impl` in pre-refactor)."""
+        from aioftp.errors import StatusCodeError
+
+        if not self._client:
+            raise RuntimeError("FTPS не подключен.")
+
+        file_name = os.path.basename(local_file_path)
+        uploaded = False
+        reuploaded = False
+
+        remote_name = self._resolve_remote_name_from_listing(file_name) or file_name
+        remote_path = posixpath.join(self._remote_channel_dir, remote_name)
+
+        remote_exists = False
+        if remote_name in self._remote_file_names:
+            remote_exists = True
+        else:
+            # Avoid aioftp MLST/exists pre-check on some servers (SivaNAS).
+            try:
+                ok_fb, info_fb = await self._check_remote_file_status_ftplib_with_timeout(
+                    local_file_path,
+                    remote_path,
+                    verify_hash=False,
+                    local_hash="",
+                )
+                if ok_fb or "remote_present_mismatch" in str(info_fb):
+                    remote_exists = True
+                    self._remote_file_names.add(file_name)
+            except Exception:
+                remote_exists = False
+
+        if remote_exists and not force_upload:
+            manifest_ok, manifest_remote_path = self._manifest_match_locked(
+                local_file_path,
+                verify_hash=verify_hash,
+                local_hash="",
+            )
+            if manifest_ok:
+                manifest_path = manifest_remote_path or remote_path
+                try:
+                    ok_fb2, _ = await self._check_remote_file_status_ftplib_with_timeout(
+                        local_file_path,
+                        manifest_path,
+                        verify_hash=False,
+                        local_hash="",
+                    )
+                    if ok_fb2:
+                        self._remote_file_names.add(file_name)
+                        return (
+                            False,
+                            f"already_exists; remote={manifest_path}; size_match=True; hash_match=True; verified=True; matched_by=manifest",
+                        )
+                except Exception:
+                    pass
+
+            size_match, hash_match = await self._verify_remote_file_async(
+                local_file_path,
+                remote_path,
+                verify_hash=verify_hash,
+            )
+            verified = size_match and hash_match
+            if verified:
+                self._remote_file_names.add(file_name)
+                return (
+                    False,
+                    f"already_exists; remote={remote_path}; size_match={size_match}; hash_match={hash_match}; verified={verified}",
+                )
+            reuploaded = True
+
+        if force_upload or not remote_exists or reuploaded:
+            total_size = os.path.getsize(local_file_path)
+            used_ftplib_fallback = False
+            try:
+                await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self._upload_via_ftplib_sync,
+                        local_file_path,
+                        remote_path,
+                        progress_callback,
+                        total_size,
+                    ),
+                    timeout=max(self._timeout_seconds() * 4, 120),
+                )
+                used_ftplib_fallback = True
+            except asyncio.TimeoutError as timeout_exc:
+                self._close_ftplib_client()
+                raise TimeoutError("FTPS ftplib fallback upload timed out") from timeout_exc
+            if used_ftplib_fallback and progress_callback:
+                progress_callback(total_size, total_size)
+            self._remote_file_names.add(file_name)
+            uploaded = True
+
+        ok_fb3, _ = await self._check_remote_file_status_ftplib_with_timeout(
+            local_file_path,
+            remote_path,
+            verify_hash=verify_hash,
+            local_hash="",
+        )
+        if ok_fb3:
+            size_match, hash_match = True, True
+        else:
+            size_match, hash_match = await self._verify_remote_file_async(
+                local_file_path,
+                remote_path,
+                verify_hash=verify_hash,
+            )
+
+        local_hash_dbg = ""
+        remote_hash_dbg = ""
+        if verify_hash and size_match and not hash_match:
+            forced_local_hash = self._sha256_local(local_file_path)
+            size_match, hash_match = await self._verify_remote_file_async(
+                local_file_path,
+                remote_path,
+                verify_hash=True,
+                local_hash=forced_local_hash,
+            )
+            local_hash_dbg = forced_local_hash
+            try:
+                remote_hash_dbg, _ = await self._sha256_remote_async(remote_path)
+            except Exception:
+                remote_hash_dbg = ""
+
+        verified = size_match and hash_match
+        if not verified:
+            raise RuntimeError(
+                "FTPS verify failed: "
+                f"remote={remote_path} size_match={size_match} hash_match={hash_match} "
+                f"local_hash={local_hash_dbg[:12] if local_hash_dbg else ''} "
+                f"remote_hash={remote_hash_dbg[:12] if remote_hash_dbg else ''}"
+            )
+
+        reason = "reuploaded" if reuploaded else ("uploaded" if uploaded else "already_exists")
+        local_hash_final = ""
+        if self.settings.ftps_verify_hash and verify_hash:
+            local_hash_final = self._sha256_local(local_file_path)
+        self._record_verified_manifest_locked(local_file_path, remote_path, local_hash_final)
+        return (
+            uploaded,
+            f"{reason}; remote={remote_path}; size_match={size_match}; hash_match={hash_match}; verified={verified}",
+        )
+
     def upload_file_if_needed(
         self,
         local_file_path: str,
@@ -563,8 +866,7 @@ class FTPSSync:
                 try:
                     remote_path = posixpath.join(self._remote_channel_dir, file_name)
                     uploaded, reason = self._run(
-                        upload_file_if_needed_async(
-                            self,
+                        self._upload_file_if_needed_async(
                             local_file_path,
                             remote_path,
                             progress_callback,
@@ -587,23 +889,6 @@ class FTPSSync:
             if last_exc:
                 raise last_exc
             raise RuntimeError("FTPS upload failed for unknown reason.")
-
-    async def _upload_file_if_needed_async(
-        self,
-        local_file_path: str,
-        remote_path: str,
-        progress_callback: Optional[Callable[[int, int], None]],
-        verify_hash: bool,
-        force_upload: bool,
-    ) -> tuple[bool, str]:
-        return await upload_file_if_needed_async_impl(
-            self,
-            local_file_path=local_file_path,
-            remote_path=remote_path,
-            progress_callback=progress_callback,
-            verify_hash=verify_hash,
-            force_upload=force_upload,
-        )
 
     def verify_remote_file(
         self,
@@ -746,8 +1031,7 @@ class FTPSSync:
             if not remote_candidate:
                 remote_candidate = posixpath.join(self._remote_channel_dir, file_name)
             try:
-                if check_remote_file_status_ftplib(
-                    self,
+                if self._check_remote_file_status_ftplib(
                     local_file_path,
                     remote_candidate,
                     verify_hash=False,
@@ -767,8 +1051,7 @@ class FTPSSync:
                 verified, info = _verify_candidate(hinted_path, "db_cache")
                 return verified, info
             except Exception:
-                ok_fb, info_fb = check_remote_file_status_ftplib(
-                    self,
+                ok_fb, info_fb = self._check_remote_file_status_ftplib(
                     local_file_path,
                     hinted_path,
                     verify_hash=verify_hash,
@@ -818,8 +1101,7 @@ class FTPSSync:
                 return False, present_mismatch_info
             if candidates:
                 sample_path = posixpath.join(self._remote_channel_dir, candidates[0])
-                ok_fb, info_fb = check_remote_file_status_ftplib(
-                    self,
+                ok_fb, info_fb = self._check_remote_file_status_ftplib(
                     local_file_path,
                     sample_path,
                     verify_hash=verify_hash,
@@ -840,8 +1122,7 @@ class FTPSSync:
             verified, info = _verify_candidate(remote_path, "final")
             return verified, info
         except Exception as verify_exc:
-            ok_fb, info_fb = check_remote_file_status_ftplib(
-                self,
+            ok_fb, info_fb = self._check_remote_file_status_ftplib(
                 local_file_path,
                 remote_path,
                 verify_hash=verify_hash,

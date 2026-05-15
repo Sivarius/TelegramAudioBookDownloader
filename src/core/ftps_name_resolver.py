@@ -40,7 +40,7 @@ def get_remote_listing_names(sync) -> set[str]:
     except Exception:
         listed = set()
     if not listed:
-        fallback_rows, _ = sync._list_dir_detailed_ftplib_sync(sync._remote_channel_dir, limit=1000)
+        fallback_rows, _ = sync.list_dir_detailed_ftplib_sync(sync._remote_channel_dir, limit=1000)
         listed = {str(item.get("name", "")).strip() for item in fallback_rows if str(item.get("name", "")).strip()}
     if listed:
         sync._remote_file_names.update(listed)
@@ -88,7 +88,7 @@ def fuzzy_remote_candidates_in_dir(sync, remote_dir: str, requested_file_name: s
     except Exception:
         listed = set()
     if not listed:
-        fallback_rows, _ = sync._list_dir_detailed_ftplib_sync(remote_dir, limit=1000)
+        fallback_rows, _ = sync.list_dir_detailed_ftplib_sync(remote_dir, limit=1000)
         listed = {str(item.get("name", "")).strip() for item in fallback_rows if str(item.get("name", "")).strip()}
     if not listed:
         return []
@@ -130,7 +130,7 @@ def sibling_channel_dirs(sync) -> list[str]:
     except Exception:
         entries = []
     if not entries:
-        fallback_rows, source = sync._list_dir_detailed_ftplib_sync(base_dir, limit=500)
+        fallback_rows, source = sync.list_dir_detailed_ftplib_sync(base_dir, limit=500)
         if source:
             entries = [
                 (
