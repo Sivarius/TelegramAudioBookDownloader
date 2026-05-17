@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import socket
 import ssl
+import warnings
 from pathlib import Path, PurePosixPath
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -10,6 +11,19 @@ import pytest
 
 from core.ftps_client import FTPSSync
 from core.models import Settings
+
+
+@pytest.fixture(autouse=True)
+def _suppress_unawaited_coroutine_warnings():
+    """Mocking _run creates coroutine objects that end up unawaited in
+    MagicMock.call_args_list and trigger RuntimeWarning during gc.  Those
+    warnings are an artifact of the test setup, not production bugs."""
+    warnings.filterwarnings(
+        "ignore",
+        message=r"coroutine 'FTPSSync\.",
+        category=RuntimeWarning,
+    )
+    yield
 
 
 def _make_settings(**overrides) -> Settings:
@@ -528,7 +542,7 @@ class TestLoopManagement:
         settings = _make_settings()
         client = FTPSSync(settings)
         with pytest.raises(RuntimeError, match="loop is not started"):
-            client._run(asyncio.sleep(0))
+            client._run(None, timeout=1)
 
 
 class TestTimeoutConstants:

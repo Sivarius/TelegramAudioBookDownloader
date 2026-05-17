@@ -109,6 +109,70 @@ class TestSuggestNewRange:
         assert data["has_new"] is False
 
 
+class TestPreviewFtpsRoute:
+    def test_refresh_ftps_preview_ok(self, web_client):
+        resp = web_client.post("/preview_ftps", data={**_FULL_FORM, "enable_periodic_checks": "0"})
+        assert resp.status_code == 200
+        assert "text/html" in resp.headers["content-type"]
+
+    def test_refresh_ftps_preview_value_error(self, web_client):
+        """Missing api_id triggers ValueError rendered as HTML."""
+        resp = web_client.post("/preview_ftps", data={"api_id": "", "api_hash": "x", "phone": "+1"})
+        assert resp.status_code == 200
+        assert "text/html" in resp.headers["content-type"]
+
+
+class TestCheckSftpRoute:
+    def test_check_sftp_ok(self, web_client):
+        resp = web_client.post("/check_sftp", data={**_FULL_FORM, "use_sftp": "1", "sftp_host": "h", "sftp_port": "22", "sftp_user": "u", "sftp_password": "p", "sftp_remote_dir": "/"})
+        assert resp.status_code == 200
+        assert "text/html" in resp.headers["content-type"]
+
+    def test_check_sftp_disabled(self, web_client):
+        resp = web_client.post("/check_sftp", data={**_FULL_FORM, "use_sftp": "0"})
+        assert resp.status_code == 200
+        assert "не используется" in resp.text.lower()
+
+
+class TestCheckFtpsRoute:
+    def test_check_ftps_ok_with_audit(self, web_client):
+        resp = web_client.post("/check_ftps", data={**_FULL_FORM, "use_ftps": "1", "ftps_host": "h", "ftps_port": "21", "ftps_user": "u", "ftps_password": "p", "ftps_remote_dir": "/"})
+        assert resp.status_code == 200
+        assert "text/html" in resp.headers["content-type"]
+
+    def test_check_ftps_disabled(self, web_client):
+        resp = web_client.post("/check_ftps", data={**_FULL_FORM, "use_ftps": "0"})
+        assert resp.status_code == 200
+        assert "не используется" in resp.text.lower()
+
+
+class TestWarmupFtpsManifestRoute:
+    def test_warmup_ftps_disabled(self, web_client):
+        resp = web_client.post("/warmup_ftps_manifest", data={**_FULL_FORM, "use_ftps": "0"})
+        assert resp.status_code == 200
+        assert "не используется" in resp.text.lower()
+
+
+class TestChannelsStatusRefresh:
+    def test_channels_status_refresh_value_error(self, web_client):
+        resp = web_client.post("/channels_status", data={"refresh": "1", **_FULL_FORM, "api_id": "bad"})
+        assert resp.status_code == 400
+        assert resp.json()["ok"] is False
+
+
+class TestSuggestNewRangeExtended:
+    def test_suggest_new_range_value_error(self, web_client):
+        resp = web_client.post("/suggest_new_range", data={"api_id": "bad", "api_hash": "x", "phone": "+1"})
+        assert resp.status_code == 400
+
+    def test_suggest_new_range_no_new(self, web_client):
+        """With valid empty channel (require_channel=False) and no preview data."""
+        resp = web_client.post("/suggest_new_range", data={**_FULL_FORM, "channel_id": "", "enable_periodic_checks": "0"})
+        assert resp.status_code == 200
+        assert resp.json()["ok"] is True
+        assert resp.json()["has_new"] is False
+
+
 class TestActionRoutes:
     def test_stop_server(self, web_client):
         """stop_server returns a plain-text shutdown response."""
