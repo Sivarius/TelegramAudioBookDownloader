@@ -14,7 +14,10 @@ bot_data.sqlite3
 .env
 .env.*
 !env.example
-user_session.session
+*.session
+*.session-journal
+*.session-wal
+*.session-shm
 
 # Tests / CI
 tests/
