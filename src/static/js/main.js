@@ -73,6 +73,8 @@ async function runFormAction(action) {
       const target = byId(targetId);
       if (src && target) target.innerHTML = src.innerHTML;
     });
+    previewCurrentPage = 1;
+    renderPreviewPage();
     await refreshDebugLogs();
   } catch (error) {
     console.error('[runFormAction] error:', error);
