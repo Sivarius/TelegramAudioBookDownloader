@@ -15,4 +15,5 @@ QWEN.md
 .qwen/
 .coverage
 debug.log.txt
-debug.log.txt
+coverage.json
+
