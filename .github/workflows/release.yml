@@ -24,7 +24,7 @@ jobs:
         run: uv sync --all-groups
 
       - name: Build zuv bundle
-        run: uv run zuv build
+        run: uv run zuv build -o dist/tgab.zuv.py
 
       - name: Create release package
         run: |

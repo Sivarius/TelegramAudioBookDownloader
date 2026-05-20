@@ -16,12 +16,6 @@ COPY pyproject.toml uv.lock ./
 # Install deps (no dev, no project source yet)
 RUN uv sync --frozen --no-install-project --no-dev
 
-# Copy source
-COPY src/ ./src/
-
-# Build zuv bundle
-RUN uv run zuv build
-
 # ──────────────────────────────────────────────────────────────────
 #  Stage 2 — runtime
 # ──────────────────────────────────────────────────────────────────
