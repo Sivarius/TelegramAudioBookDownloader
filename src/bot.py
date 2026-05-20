@@ -6,8 +6,6 @@ from pathlib import Path
 from core.config import load_settings, setup_logging
 from core.db import AppDatabase
 from core.downloader import run_downloader
-from core.models import Settings
-from core.telegram_client import create_telegram_client, is_audio_message, resolve_channel_entity
 
 
 def prompt_download_dir(default_path: Path) -> Path:

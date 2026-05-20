@@ -1,9 +1,6 @@
 from web.app import (
-    OPEN_BROWSER,
     HOST,
     PORT,
-    _start_monitor_thread,
-    app,
 )
 
 if __name__ == "__main__":

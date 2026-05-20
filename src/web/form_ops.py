@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import asyncio
 import logging
 import os
@@ -17,8 +18,6 @@ def _safe_int(value: str, default: int = 0) -> int:
     except (ValueError, TypeError):
         return default
 
-
-from contextlib import contextmanager
 
 @contextmanager
 def _db_ctx(db_or_path):

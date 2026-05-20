@@ -1,13 +1,10 @@
-import asyncio
 import logging
-import os
 import sys
 import threading
 import time
-from typing import Optional
 
 from fastapi import Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+from fastapi.responses import PlainTextResponse
 from fastapi.templating import Jinja2Templates
 
 

@@ -696,7 +696,6 @@ class FTPSSync:
         force_upload: bool,
     ) -> tuple[bool, str]:
         """Core upload logic (was `upload_file_if_needed_async_impl` in pre-refactor)."""
-        from aioftp.errors import StatusCodeError
 
         if not self._client:
             raise RuntimeError("FTPS не подключен.")
@@ -1237,7 +1236,7 @@ class FTPSSync:
                     current = []
                 source = "aioftp:list"
                 if not current:
-                    current, fb_source = list_dir_detailed_ftplib_sync(self, candidate, limit=max(200, limit))
+                    current, fb_source = self.list_dir_detailed_ftplib_sync(candidate, limit=max(200, limit))
                     if fb_source:
                         source = fb_source
                 if current:
@@ -1254,7 +1253,7 @@ class FTPSSync:
                     rows = []
                 source = "aioftp:list"
                 if not rows:
-                    rows, fb_source = list_dir_detailed_ftplib_sync(self, candidates[0], limit=max(200, limit))
+                    rows, fb_source = self.list_dir_detailed_ftplib_sync(candidates[0], limit=max(200, limit))
                     if fb_source:
                         source = fb_source
                 used = f"{candidates[0]} [{source}]"
