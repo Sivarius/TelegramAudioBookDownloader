@@ -44,7 +44,6 @@
 
             <div class="full check-grid">
               <label class="check-row"><input id="remember_me" type="checkbox" name="remember_me" {% if form.remember_me %}checked{% endif %}> <span>Запомнить меня</span></label>
-              <label class="check-row"><input id="use_mtproxy" type="checkbox" name="use_mtproxy" {% if form.use_mtproxy %}checked{% endif %}> <span>Использовать mtproxy</span></label>
               <label class="check-row"><input id="use_sftp" type="checkbox" name="use_sftp" {% if form.use_sftp %}checked{% endif %}> <span>Загружать на SFTP</span></label>
               <label class="check-row"><input id="use_ftps" type="checkbox" name="use_ftps" {% if form.use_ftps %}checked{% endif %}> <span>Загружать на FTPS</span></label>
               <label class="check-row"><input id="enable_periodic_checks" type="checkbox" name="enable_periodic_checks" {% if form.enable_periodic_checks %}checked{% endif %}> <span>Проверять новые главы</span></label>
@@ -79,7 +78,6 @@
           </div>
 
           <div class="btn-row">
-            <button class="btn" formaction="/authorize" type="submit">Авторизоваться</button>
             <button class="btn secondary" formaction="/check_sftp" type="submit">Проверить SFTP</button>
             <button class="btn secondary" formaction="/check_ftps" type="submit">Проверить FTPS</button>
             <button class="btn secondary" formaction="/warmup_ftps_manifest" type="submit">Прогрев manifest</button>
@@ -96,6 +94,7 @@
             <input id="show-telegram-settings" type="checkbox">
             <label for="show-telegram-settings">Показать/скрыть чувствительные поля</label>
           </div>
+          <label class="check-row"><input id="use_mtproxy" type="checkbox" name="use_mtproxy" {% if form.use_mtproxy %}checked{% endif %}> <span>Использовать mtproxy</span></label>
           <div class="grid">
             <div>
               <div class="label-row">
@@ -155,6 +154,9 @@
               </div>
               <input name="download_dir" value="{{ form.download_dir }}">
             </div>
+          </div>
+          <div class="btn-row">
+            <button class="btn" formaction="/authorize" type="submit">Авторизоваться</button>
           </div>
         </div>
 
