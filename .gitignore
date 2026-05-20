@@ -16,4 +16,7 @@ QWEN.md
 .coverage
 debug.log.txt
 coverage.json
+dist/
+*.zuv.py
+*.zuv.py.bak
 
