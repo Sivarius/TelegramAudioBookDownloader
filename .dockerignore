@@ -39,11 +39,25 @@ QWEN.md
 README.md
 hermes-plan.md
 
+# Build artifacts / zuv bundles
+dist/
+*.zuv.py
+*.zuv.zip
+
 # CI / local scripts
+scripts/
 install_dependencies.bat
 start_web_ui.bat
 .gitlab-ci.yml
+.github/
+
+# Logs / runtime data
+debug.log.txt
+uvicorn_test.log
+coverage.json
+.coverage
 
 # Docker itself
 docker-compose*.yml
 Dockerfile*
+.gitattributes
