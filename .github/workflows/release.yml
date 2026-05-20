@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+
+      - name: Sync dependencies
+        run: uv sync --all-groups
+
+      - name: Build zuv bundle
+        run: uv run zuv build
+
+      - name: Create release package
+        run: |
+          mkdir -p release
+          cp dist/DevTGParser.zuv.py release/
+          cp run.bat release/
+          cd release
+          zip -r DevTGParser.zip DevTGParser.zuv.py run.bat
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/DevTGParser.zip
+          generate_release_notes: true

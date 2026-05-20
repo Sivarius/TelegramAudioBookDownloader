@@ -4,7 +4,7 @@ REM Run telegaparser.zuv.py with uv (auto-installs uv if missing).
 setlocal EnableDelayedExpansion
 
 set "DIR=%~dp0"
-set "BUNDLE=%DIR%telegaparser.zuv.py"
+set "BUNDLE=%DIR%DevTGParser.zuv.py"
 
 REM cd to bundle dir so .env next to it is picked up by dotenv
 cd /d "%DIR%"
