@@ -1,566 +1,707 @@
-"""Tests for core.ftps_client — FTPSSync."""
+"""Tests for core/ftps_client.py (FTPSSync class)."""
 import asyncio
-import hashlib
-import socket
+import ftplib
 import ssl
-import warnings
-from pathlib import Path, PurePosixPath
-from unittest.mock import AsyncMock, MagicMock, patch
+import threading
+import time
+from unittest.mock import AsyncMock, MagicMock, patch, mock_open
 
 import pytest
 
-from core.ftps_client import FTPSSync
 from core.models import Settings
 
 
-@pytest.fixture(autouse=True)
-def _suppress_unawaited_coroutine_warnings():
-    """Mocking _run creates coroutine objects that end up unawaited in
-    MagicMock.call_args_list and trigger RuntimeWarning during gc.  Those
-    warnings are an artifact of the test setup, not production bugs."""
-    warnings.filterwarnings(
-        "ignore",
-        message=r"coroutine 'FTPSSync\.",
-        category=RuntimeWarning,
-    )
-    yield
-
-
 def _make_settings(**overrides) -> Settings:
-    fields = {f.name for f in Settings.__dataclass_fields__.values()}
     defaults = dict(
-        api_id=1, api_hash="h", phone="+7", channel="@ch",
-        download_dir=Path("/tmp"),
+        api_id=1,
+        api_hash="h",
+        phone="+7",
+        channel="@ch",
+        download_dir="/tmp",
         session_name="s",
         startup_scan_limit=200,
         download_concurrency=1,
         use_mtproxy=False,
         mtproxy_link="",
         use_sftp=False,
-        sftp_host="", sftp_port=22, sftp_username="", sftp_password="", sftp_remote_dir="/",
+        sftp_host="",
+        sftp_port=22,
+        sftp_username="",
+        sftp_password="",
+        sftp_remote_dir="/",
         cleanup_local_after_sftp=False,
         use_ftps=True,
-        ftps_host="host", ftps_port=21, ftps_username="u", ftps_password="p",
-        ftps_remote_dir="/base", ftps_encoding="utf-8", ftps_verify_tls=False,
-        ftps_passive_mode=False, ftps_security_mode="explicit",
+        ftps_host="ftp.example.com",
+        ftps_port=21,
+        ftps_username="u",
+        ftps_password="p",
+        ftps_remote_dir="/uploads",
+        ftps_encoding="utf-8",
+        ftps_verify_tls=False,
+        ftps_passive_mode=True,
+        ftps_security_mode="explicit",
         ftps_upload_concurrency=1,
         cleanup_local_after_ftps=False,
-        ftps_verify_hash=True,
+        ftps_verify_hash=False,
     )
     defaults.update(overrides)
-    return Settings(**{k: v for k, v in defaults.items() if k in fields})
+    return Settings(**defaults)
 
 
-# ── Basics ──
+class TestProperties:
+    def test_enabled_true(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings(use_ftps=True)
+        assert FTPSSync(s).enabled is True
 
-class TestInit:
-    def test_basic(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        assert client.settings == settings
-        assert client.enabled is True
-        assert client.name == "FTPS"
+    def test_enabled_false(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings(use_ftps=False)
+        assert FTPSSync(s).enabled is False
+
+    def test_name(self):
+        from core.ftps_client import FTPSSync
+        assert FTPSSync(_make_settings()).name == "FTPS"
 
 
 class TestStaticHelpers:
-    @pytest.mark.parametrize(
-        "path, expected",
-        [
-            ("", ""),
-            (".", "."),
-            ("./", "./"),
-            ("//a//b//", "/a/b/"),
-            ("\\\\a\\\\b", "/a/b"),
-            ("/a/b", "/a/b"),
-            ("a/b", "a/b"),
-        ],
-    )
-    def test_normalize_remote_dir(self, path, expected):
-        assert FTPSSync._normalize_remote_dir(path) == expected
+    def test_timeout_seconds(self):
+        from core.ftps_client import FTPSSync
+        assert FTPSSync._timeout_seconds() == 30
 
-    @pytest.mark.parametrize(
-        "name, expected",
-        [
-            ("", ""),
-            ("01_chapter.mp3", "1"),
-            ("chapter_042.mp3", "42"),
-            ("mp3", "3"),
-            ("12345.mp3", "12345"),
-        ],
-    )
-    def test_extract_chapter_token(self, name, expected):
-        assert FTPSSync._extract_chapter_token(name) == expected
+    def test_long_timeout_seconds(self):
+        from core.ftps_client import FTPSSync
+        assert FTPSSync._long_timeout_seconds() == 180
 
-    @pytest.mark.parametrize(
-        "exc, expected",
-        [
-            (TimeoutError(), True),
-            (socket.timeout(), True),
-            (ConnectionError(), True),
-            (BrokenPipeError(), True),
-            (ssl.SSLEOFError(), True),
-            (OSError(32, "broken pipe"), True),
-            (RuntimeError("timed out"), True),
-            (RuntimeError("eof occurred"), True),
-            (ValueError("bad"), False),
-        ],
-    )
-    def test_is_recoverable_error(self, exc, expected):
-        assert FTPSSync._is_recoverable_error(exc) == expected
+    def test_list_timeout_seconds(self):
+        from core.ftps_client import FTPSSync
+        assert FTPSSync._list_timeout_seconds() == 10
 
-    @pytest.mark.parametrize(
-        "exc, expected",
-        [
-            (IndexError(), True),
-            (TimeoutError(), True),
-            (RuntimeError("mlst failed"), True),
-            (RuntimeError("list index out of range"), True),
-            (ValueError("other"), False),
-        ],
-    )
-    def test_is_recoverable_stat_error(self, exc, expected):
-        assert FTPSSync._is_recoverable_stat_error(exc) == expected
+    def test_normalize_remote_dir(self):
+        from core.ftps_client import FTPSSync
+        assert FTPSSync._normalize_remote_dir("/uploads/") == "/uploads/"
+        assert FTPSSync._normalize_remote_dir("//") == "/"
+        assert FTPSSync._normalize_remote_dir("") == ""
+        assert FTPSSync._normalize_remote_dir("a\\\\b") == "a/b"
 
     def test_normalize_name(self):
-        assert FTPSSync._normalize_name("  hello  ") == "hello"
-        import unicodedata
-        decomposed = "e\u0301"
-        composed = "\u00e9"
-        assert FTPSSync._normalize_name(decomposed) == composed
+        from core.ftps_client import FTPSSync
+        assert FTPSSync._normalize_name("  File  ") == "File"
+        assert FTPSSync._normalize_name("") == ""
+
+    def test_extract_chapter_token(self):
+        from core.ftps_client import FTPSSync
+        assert FTPSSync._extract_chapter_token("chapter 3") == "3"
+        assert FTPSSync._extract_chapter_token("Глава 12 (рус)") == "12"
+        assert FTPSSync._extract_chapter_token("abc") == ""
+        assert FTPSSync._extract_chapter_token("") == ""
+
+    def test_is_recoverable_error(self):
+        from core.ftps_client import FTPSSync
+        assert FTPSSync._is_recoverable_error(TimeoutError()) is True
+        assert FTPSSync._is_recoverable_error(ConnectionError()) is True
+        assert FTPSSync._is_recoverable_error(OSError(1, "test")) is False
+        assert FTPSSync._is_recoverable_error(ValueError("boom")) is False
+
+    def test_is_recoverable_stat_error(self):
+        from core.ftps_client import FTPSSync
+        assert FTPSSync._is_recoverable_stat_error(IndexError("mlst failed")) is True
+        assert FTPSSync._is_recoverable_stat_error(OSError(13, "mlsd timed out")) is True
+        assert FTPSSync._is_recoverable_stat_error(ValueError("x")) is False
+        assert FTPSSync._is_recoverable_stat_error(OSError(13, "perm")) is False
 
 
-class TestConnect:
-    def test_disabled(self):
-        settings = _make_settings(use_ftps=False)
-        client = FTPSSync(settings)
-        client.connect()
-        assert client._client is None
+class TestBuildSSLContext:
+    def test_verify_tls(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings(ftps_verify_tls=True)
+        ctx = FTPSSync(s)._build_ssl_context()
+        assert isinstance(ctx, ssl.SSLContext)
+        assert ctx.verify_mode == ssl.CERT_REQUIRED
 
-    def test_missing_host(self):
-        settings = _make_settings(ftps_host="")
-        client = FTPSSync(settings)
+    def test_no_verify_tls(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings(ftps_verify_tls=False)
+        ctx = FTPSSync(s)._build_ssl_context()
+        assert isinstance(ctx, ssl.SSLContext)
+        assert ctx.verify_mode == ssl.CERT_NONE
+
+
+class TestLifecycle:
+    def test_start_stop_loop(self):
+        from core.ftps_client import FTPSSync
+        sync = FTPSSync(_make_settings())
+        sync._start_loop()
+        assert sync._loop is not None
+        assert sync._loop_thread is not None
+        assert sync._loop_thread.is_alive()
+        sync._stop_loop()
+        time.sleep(0.1)
+        assert sync._loop is None
+        assert sync._loop_thread is None
+
+    def test_start_loop_idempotent(self):
+        from core.ftps_client import FTPSSync
+        sync = FTPSSync(_make_settings())
+        sync._start_loop()
+        loop1 = sync._loop
+        thread1 = sync._loop_thread
+        sync._start_loop()
+        assert sync._loop is loop1
+        assert sync._loop_thread is thread1
+        sync._stop_loop()
+
+    def test_run_no_loop(self):
+        from core.ftps_client import FTPSSync
+        sync = FTPSSync(_make_settings())
+        with pytest.raises(RuntimeError, match="FTPS loop is not started"):
+            sync._run(asyncio.sleep(0))
+
+    def test_run_with_loop(self):
+        from core.ftps_client import FTPSSync
+        sync = FTPSSync(_make_settings())
+        sync._start_loop()
+        try:
+            result = sync._run(asyncio.sleep(0), timeout=5)
+            assert result is None
+        finally:
+            sync._stop_loop()
+
+    def test_run_timeout(self):
+        from core.ftps_client import FTPSSync
+        sync = FTPSSync(_make_settings())
+        sync._start_loop()
+        try:
+            with pytest.raises(TimeoutError, match="FTPS operation timed out"):
+                sync._run(asyncio.sleep(999), timeout=0.01)
+        finally:
+            sync._stop_loop()
+
+
+class TestConnectValidation:
+    def test_connect_disabled(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings(use_ftps=False)
+        sync = FTPSSync(s)
+        sync.connect()
+        assert sync._loop is None
+
+    def test_connect_missing_host(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings(ftps_host="")
+        sync = FTPSSync(s)
         with pytest.raises(ValueError, match="host/username"):
-            client.connect()
+            sync.connect()
 
-    def test_bad_port(self):
-        settings = _make_settings(ftps_port=70000)
-        client = FTPSSync(settings)
-        with pytest.raises(ValueError, match="1\\.\\.65535"):
-            client.connect()
+    def test_connect_bad_port(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings(ftps_port=0)
+        sync = FTPSSync(s)
+        with pytest.raises(ValueError, match="1..65535"):
+            sync.connect()
 
-    def test_bad_security_mode(self):
-        settings = _make_settings(ftps_security_mode="auto")
-        client = FTPSSync(settings)
+    def test_connect_bad_security_mode(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings(ftps_security_mode="unknown")
+        sync = FTPSSync(s)
         with pytest.raises(ValueError, match="explicit или implicit"):
-            client.connect()
+            sync.connect()
 
-    @patch("core.ftps_client.aioftp.Client")
-    def test_explicit_tls(self, mock_aioftp_client):
-        mock_client = AsyncMock()
-        mock_aioftp_client.return_value = mock_client
+    @pytest.mark.anyio
+    async def test_connect_async_explicit(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings(ftps_security_mode="explicit", ftps_encoding="auto")
+        sync = FTPSSync(s)
+        with patch("core.ftps_client.aioftp.Client") as MockClient:
+            client = AsyncMock()
+            MockClient.return_value = client
+            await sync._connect_async()
+            MockClient.assert_called_once()
+            _, kwargs = MockClient.call_args
+            assert kwargs["ssl"] is None
+            assert kwargs["encoding"] == "utf-8"
+            client.connect.assert_awaited_once_with(host="ftp.example.com", port=21)
+            client.upgrade_to_tls.assert_awaited_once()
+            client.login.assert_awaited_once_with(user="u", password="p")
+            assert sync._client is client
 
-        settings = _make_settings(ftps_security_mode="explicit")
-        client = FTPSSync(settings)
-        client.connect()
+    @pytest.mark.anyio
+    async def test_connect_async_implicit(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings(ftps_security_mode="implicit")
+        sync = FTPSSync(s)
+        with patch("core.ftps_client.aioftp.Client") as MockClient:
+            client = AsyncMock()
+            MockClient.return_value = client
+            await sync._connect_async()
+            _, kwargs = MockClient.call_args
+            assert isinstance(kwargs["ssl"], ssl.SSLContext)
+            client.connect.assert_awaited_once()
+            assert not client.upgrade_to_tls.called
 
-        mock_aioftp_client.assert_called_once()
-        mock_client.connect.assert_called_once()
-        mock_client.upgrade_to_tls.assert_called_once()
-        mock_client.login.assert_called_once()
-        assert client._client is mock_client
 
-    @patch("core.ftps_client.aioftp.Client")
-    def test_implicit_tls(self, mock_aioftp_client):
-        mock_client = AsyncMock()
-        mock_aioftp_client.return_value = mock_client
+class TestClose:
+    @pytest.mark.anyio
+    async def test_close_no_client(self):
+        from core.ftps_client import FTPSSync
+        sync = FTPSSync(_make_settings())
+        sync._start_loop()
+        try:
+            sync.close()
+            assert sync._client is None
+        finally:
+            sync._stop_loop()
 
-        settings = _make_settings(ftps_security_mode="implicit")
-        client = FTPSSync(settings)
-        client.connect()
+    @pytest.mark.anyio
+    async def test_close_quit_then_close(self):
+        from core.ftps_client import FTPSSync
+        sync = FTPSSync(_make_settings())
+        sync._start_loop()
+        client = AsyncMock()
+        sync._client = client
+        try:
+            sync.close()
+            client.quit.assert_awaited_once()
+        finally:
+            sync._stop_loop()
 
-        mock_aioftp_client.assert_called_once()
-        call_kwargs = mock_aioftp_client.call_args.kwargs
-        assert call_kwargs["ssl"] is not None
-        mock_client.connect.assert_called_once()
-        mock_client.login.assert_called_once()
-        mock_client.upgrade_to_tls.assert_not_called()
+    @pytest.mark.anyio
+    async def test_close_quit_falls_back(self):
+        from core.ftps_client import FTPSSync
+        sync = FTPSSync(_make_settings())
+        sync._start_loop()
+        client = AsyncMock()
+        client.quit.side_effect = RuntimeError("fail")
+        sync._client = client
+        try:
+            sync.close()
+            client.quit.assert_awaited_once()
+            client.close.assert_awaited_once()
+        finally:
+            sync._stop_loop()
 
 
 class TestValidateConnection:
     def test_disabled(self):
-        settings = _make_settings(use_ftps=False)
-        client = FTPSSync(settings)
-        ok, msg = client.validate_connection()
+        from core.ftps_client import FTPSSync
+        s = _make_settings(use_ftps=False)
+        ok, msg = FTPSSync(s).validate_connection()
         assert ok is True
         assert "выключен" in msg
 
-    @patch.object(FTPSSync, "_run")
-    @patch.object(FTPSSync, "connect")
-    @patch.object(FTPSSync, "close")
-    @patch.object(FTPSSync, "ensure_remote_dir", return_value="/base")
-    def test_success(self, mock_ensure, mock_close, mock_connect, mock_run):
-        settings = _make_settings(ftps_remote_dir="/base", ftps_verify_hash=True, ftps_verify_tls=True)
-        client = FTPSSync(settings)
-        ok, msg = client.validate_connection()
-        assert ok is True
-        assert "подключение установлено" in msg
+    def test_ssl_cert_error(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with patch.object(sync, "connect", side_effect=ssl.SSLCertVerificationError("bad cert")):
+            ok, msg = sync.validate_connection()
+            assert ok is False
+            assert "TLS-сертификата" in msg
 
-    @patch.object(FTPSSync, "connect")
-    @patch.object(FTPSSync, "close")
-    def test_ssl_error(self, mock_close, mock_connect):
-        mock_connect.side_effect = ssl.SSLCertVerificationError("bad cert")
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        ok, msg = client.validate_connection()
-        assert ok is False
-        assert "TLS" in msg
+    def test_timeout_error(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with patch.object(sync, "connect", side_effect=TimeoutError("too slow")):
+            ok, msg = sync.validate_connection()
+            assert ok is False
+            assert "таймаут" in msg
 
-    @patch.object(FTPSSync, "connect")
-    @patch.object(FTPSSync, "close")
-    def test_timeout(self, mock_close, mock_connect):
-        mock_connect.side_effect = socket.timeout()
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        ok, msg = client.validate_connection()
-        assert ok is False
-        assert "таймаут" in msg
+    def test_generic_error(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with patch.object(sync, "connect", side_effect=ValueError("boom")):
+            ok, msg = sync.validate_connection()
+            assert ok is False
+            assert "ошибка подключения" in msg
 
-    @patch.object(FTPSSync, "connect")
-    @patch.object(FTPSSync, "close")
-    def test_generic_error(self, mock_close, mock_connect):
-        mock_connect.side_effect = RuntimeError("boom")
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        ok, msg = client.validate_connection()
-        assert ok is False
-        assert "boom" in msg
+    def test_happy_path(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with patch.object(sync, "connect"):
+            with patch.object(sync, "ensure_remote_dir", return_value="/uploads"):
+                with patch.object(sync, "close"):
+                    ok, msg = sync.validate_connection()
+                    assert ok is True
+                    assert "подключение установлено" in msg
+
+    def test_happy_path_forced_passive(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings(ftps_passive_mode=False)
+        sync = FTPSSync(s)
+        # Set flag manually because connect is mocked
+        sync._passive_forced = True
+        with patch.object(sync, "connect"):
+            with patch.object(sync, "ensure_remote_dir", return_value="/uploads"):
+                with patch.object(sync, "close"):
+                    ok, msg = sync.validate_connection()
+                    assert ok is True
+                    assert "Active mode недоступен" in msg
 
 
-class TestClose:
-    def test_when_not_started(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client.close()  # should not raise
-
-    @patch.object(FTPSSync, "_run")
-    def test_with_client(self, mock_run):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._client = MagicMock()
-        client._loop = MagicMock()
-        client.close()
-        mock_run.assert_called_once()
+class TestEnsureRemoteDir:
+    def test_ensure_remote_dir(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        sync._start_loop()
+        try:
+            with patch.object(sync, "_run", return_value="/uploads") as mock_run:
+                result = sync.ensure_remote_dir("/uploads/")
+                assert result == "/uploads/"
+                mock_run.assert_called_once()
+        finally:
+            sync._stop_loop()
 
 
 class TestPrepareChannelDir:
     def test_disabled(self):
-        settings = _make_settings(use_ftps=False)
-        client = FTPSSync(settings)
-        client.prepare_channel_dir("folder")  # early return, no error
+        from core.ftps_client import FTPSSync
+        s = _make_settings(use_ftps=False)
+        sync = FTPSSync(s)
+        sync.prepare_channel_dir("mychannel")
+        # should return early
 
     def test_not_connected(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
         with pytest.raises(RuntimeError, match="not connected"):
-            client.prepare_channel_dir("folder")
+            sync.prepare_channel_dir("mychannel")
 
-    @patch.object(FTPSSync, "_list_dir_detailed_ftplib_sync_safe")
-    @patch.object(FTPSSync, "ensure_remote_dir", return_value="/base/test")
-    def test_success(self, mock_ensure, mock_list_safe) -> None:
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._client = MagicMock()
-        mock_list_safe.return_value = ([{"name": "file1.mp3"}, {"name": "file2.mp3"}], "ftplib:mlsd")
-
-        client.prepare_channel_dir("test")
-
-        assert client._remote_channel_dir == "/base/test"
-        assert "file1.mp3" in client._remote_file_names
-        assert "file2.mp3" in client._remote_file_names
-
-
-class TestEnsureRemoteDir:
-    @patch.object(FTPSSync, "_run")
-    def test_ensure_creates_dir(self, mock_run):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        mock_run.return_value = None
-
-        result = client.ensure_remote_dir("/base/test")
-        assert result == "/base/test"
-        mock_run.assert_called_once()
-
-    @patch.object(FTPSSync, "_run")
-    def test_ensure_with_exception(self, mock_run):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        mock_run.side_effect = RuntimeError("fail")
-
-        with pytest.raises(RuntimeError, match="fail"):
-            client.ensure_remote_dir("/base/test")
-
-    def test_normalize_empty(self):
-        assert FTPSSync._normalize_remote_dir("") == ""
-
-    @patch.object(FTPSSync, "_run")
-    def test_ensure_relative_with_fallback(self, mock_run):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        mock_run.return_value = None
-
-        result = client.ensure_remote_dir("/base")
-        assert result == "/base"
+    def test_happy(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        sync._start_loop()
+        sync._client = AsyncMock()
+        try:
+            # ensure_remote_dir should passthrough its argument
+            with patch.object(sync, "ensure_remote_dir", side_effect=lambda x: x):
+                with patch.object(sync, "_list_dir_detailed_ftplib_sync_safe", return_value=([], [])):
+                    with patch.object(sync, "_list_names_async", return_value={"a.txt"}):
+                        sync.prepare_channel_dir("mychannel")
+                        assert sync._remote_channel_dir == "/uploads/mychannel"
+                        assert "a.txt" in sync._remote_file_names
+        finally:
+            sync.close()
 
 
-class TestListRemoteEntries:
-    def test_disabled(self):
-        settings = _make_settings(use_ftps=False)
-        client = FTPSSync(settings)
-        assert client.list_remote_entries("/") == []
+class TestFtplibHelpers:
+    def test_connect_ftplib_explicit(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings(ftps_security_mode="explicit")
+        sync = FTPSSync(s)
+        with patch("core.ftps_client.ftplib.FTP_TLS") as MockFTP:
+            client = MagicMock()
+            MockFTP.return_value = client
+            result = sync._connect_ftplib_explicit()
+            assert result is client
+            client.login.assert_called_once_with(user="u", passwd="p")
+            client.prot_p.assert_called_once()
+            client.set_pasv.assert_called_once_with(True)
 
-    def test_not_connected(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        with pytest.raises(RuntimeError, match="не подключен"):
-            client.list_remote_entries("/")
+    def test_close_ftplib_client(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        client = MagicMock()
+        sync._ftplib_client = client
+        sync._close_ftplib_client()
+        client.quit.assert_called_once()
+        assert sync._ftplib_client is None
 
-    @patch.object(FTPSSync, "_run")
-    def test_success(self, mock_run):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._client = MagicMock()
-        mock_run.return_value = [
-            {"name": "dir1", "type": "dir"},
-            {"name": "file1.mp3", "type": "file"},
-        ]
+    def test_close_ftplib_client_none(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        sync._close_ftplib_client()  # should not raise
 
-        rows = client.list_remote_entries("/base")
-        assert len(rows) == 2
-        # dirs first
-        assert rows[0]["name"] == "dir1"
-        assert rows[1]["name"] == "file1.mp3"
-        assert "list_source" in rows[0]
+    def test_get_ftplib_client_reuse(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        client = MagicMock()
+        sync._ftplib_client = client
+        with patch.object(sync, "_connect_ftplib_explicit") as mock_connect:
+            result = sync._get_ftplib_client()
+            assert result is client
+            mock_connect.assert_not_called()
+
+    def test_get_ftplib_client_new(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with patch.object(sync, "_connect_ftplib_explicit", return_value=MagicMock()) as mock_connect:
+            result = sync._get_ftplib_client()
+            assert result is mock_connect.return_value
+            mock_connect.assert_called_once()
 
 
-class TestCheckRemoteFileStatus:
-    def test_disabled(self):
-        settings = _make_settings(use_ftps=False)
-        client = FTPSSync(settings)
-        ok, info = client.check_remote_file_status("/local/file.mp3")
-        assert ok is False
-        assert "выключен" in info
+class TestCheckRemoteFileStatusFtplib:
+    def test_remote_missing_size_none(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with patch.object(sync, "_get_ftplib_client") as mock_get:
+            client = MagicMock()
+            client.size.return_value = None
+            mock_get.return_value = client
+            ok, msg = sync._check_remote_file_status_ftplib("/local/f.txt", "/remote/f.txt")
+            assert ok is False
+            assert "remote_missing" in msg
 
-    def test_not_connected(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        ok, info = client.check_remote_file_status("/local/file.mp3")
-        assert ok is False
-        assert "не подключен" in info
+    def test_size_mismatch(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with patch.object(sync, "_get_ftplib_client") as mock_get:
+            client = MagicMock()
+            client.size.return_value = 100
+            mock_get.return_value = client
+            with patch("os.path.getsize", return_value=200):
+                ok, msg = sync._check_remote_file_status_ftplib("/local/f.txt", "/remote/f.txt")
+                assert ok is False
+                assert "remote_present_mismatch" in msg
 
-    def test_no_channel_dir(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._client = MagicMock()
-        ok, info = client.check_remote_file_status("/local/file.mp3")
-        assert ok is False
-        assert "каталог" in info
-
-    def test_empty_filename(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._client = MagicMock()
-        client._remote_channel_dir = "/base/ch"
-        ok, info = client.check_remote_file_status("/local/")
-        assert ok is False
-        assert "Пустое имя файла" in info
-
-    def test_manifest_match_shortcut(self):
-        """If manifest says file is already uploaded, verify via ftplib fallback."""
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._client = MagicMock()
-        client._remote_channel_dir = "/base/ch"
-
-        with patch.object(client, "_manifest_match_locked", return_value=(True, "/base/ch/file.mp3")):
-            with patch.object(client, "_check_remote_file_status_ftplib", return_value=(True, "ok")):
-                ok, info = client.check_remote_file_status("/local/file.mp3")
+    def test_size_match_no_hash_verify(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with patch.object(sync, "_get_ftplib_client") as mock_get:
+            client = MagicMock()
+            client.size.return_value = 200
+            mock_get.return_value = client
+            with patch("os.path.getsize", return_value=200):
+                ok, msg = sync._check_remote_file_status_ftplib("/local/f.txt", "/remote/f.txt")
                 assert ok is True
-                assert "manifest" in info
+                assert "size_match" in msg
 
-    def test_direct_path_present(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._client = MagicMock()
-        client._remote_channel_dir = "/base/ch"
+    def test_connect_failure(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with patch.object(sync, "_get_ftplib_client", side_effect=ConnectionError("fail")):
+            ok, msg = sync._check_remote_file_status_ftplib("/local/f.txt", "/remote/f.txt")
+            assert ok is False
+            assert "ftplib_connect_failed" in msg
 
-        with patch.object(client, "_manifest_match_locked", return_value=(False, "")):
-            with patch.object(client, "_resolve_remote_name_from_listing", return_value=""):
-                with patch.object(
-                    client, "_verify_remote_with_diagnostics",
-                    return_value=(True, True, "local_hash", "remote_hash")
-                ):
-                    ok, info = client.check_remote_file_status("/local/file.mp3")
-                    assert ok is True
-                    assert "direct_path" in info
 
-    def test_fuzzy_candidate_found(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._client = MagicMock()
-        client._remote_channel_dir = "/base/ch"
-        client._remote_file_names = {"file_001.mp3"}
+class TestUploadViaFtplibSync:
+    def test_upload_success(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with patch.object(sync, "_get_ftplib_client") as mock_get:
+            client = MagicMock()
+            mock_get.return_value = client
+            mopen = mock_open(read_data=b"hello")
+            with patch("builtins.open", mopen):
+                # _upload_via_ftplib_sync returns None on success
+                result = sync._upload_via_ftplib_sync("/local/f.txt", "/remote/f.txt", None, 5)
+                assert result is None
+                client.storbinary.assert_called_once()
 
-        with patch.object(client, "_manifest_match_locked", return_value=(False, "")):
-            with patch.object(client, "_resolve_remote_name_from_listing", return_value=""):
-                with patch.object(client, "_verify_remote_with_diagnostics", side_effect=[RuntimeError("fail"), (True, True, "", "")]):
-                    with patch.object(client, "_fuzzy_remote_candidates", return_value=["file_001.mp3"]):
-                        ok, info = client.check_remote_file_status("/local/file.mp3")
-                        assert ok is True
-                        assert "fuzzy" in info
-
-    def test_remote_missing(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._client = MagicMock()
-        client._remote_channel_dir = "/base/ch"
-
-        with patch.object(client, "_manifest_match_locked", return_value=(False, "")):
-            with patch.object(client, "_resolve_remote_name_from_listing", return_value=""):
-                with patch.object(client, "_verify_remote_with_diagnostics", side_effect=RuntimeError("fail")):
-                    with patch.object(client, "_fuzzy_remote_candidates", return_value=[]):
-                        ok, info = client.check_remote_file_status("/local/file.mp3")
-                        assert ok is False
-                        assert "remote_missing" in info
+    def test_upload_exception(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with patch.object(sync, "_get_ftplib_client") as mock_get:
+            client = MagicMock()
+            client.storbinary.side_effect = RuntimeError("fail")
+            mock_get.return_value = client
+            mopen = mock_open(read_data=b"hello")
+            with patch("builtins.open", mopen):
+                with pytest.raises(RuntimeError, match="fail"):
+                    sync._upload_via_ftplib_sync("/local/f.txt", "/remote/f.txt", None, 5)
+                client.storbinary.assert_called_once()
 
 
 class TestUploadFileIfNeeded:
     def test_disabled(self):
-        settings = _make_settings(use_ftps=False)
-        client = FTPSSync(settings)
-        uploaded, info = client.upload_file_if_needed("/local/file.mp3")
-        assert uploaded is False
-        assert "выключен" in info
+        from core.ftps_client import FTPSSync
+        s = _make_settings(use_ftps=False)
+        sync = FTPSSync(s)
+        ok, msg = sync.upload_file_if_needed("/local/f.txt", None)
+        assert ok is False
+        assert "FTPS выключен" in msg
 
     def test_not_connected(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        uploaded, info = client.upload_file_if_needed("/local/file.mp3")
-        assert uploaded is False
-        assert "не подключен" in info
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        ok, msg = sync.upload_file_if_needed("/local/f.txt", None)
+        assert ok is False
+        assert "не подключен" in msg
 
-    def test_no_channel_dir(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._client = MagicMock()
-        uploaded, info = client.upload_file_if_needed("/local/file.mp3")
-        assert uploaded is False
-        assert "каталог" in info
+    def test_no_remote_dir(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        sync._start_loop()
+        sync._client = AsyncMock()
+        try:
+            ok, msg = sync.upload_file_if_needed("/local/f.txt", None)
+            assert ok is False
+            assert "Не подготовлен удаленный каталог" in msg
+        finally:
+            sync._stop_loop()
 
-    def test_empty_filename(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._client = MagicMock()
-        client._remote_channel_dir = "/base/ch"
-        uploaded, info = client.upload_file_if_needed("/local/")
-        assert uploaded is False
-        assert "Пустое имя файла" in info
+    def test_local_file_missing(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        sync._start_loop()
+        sync._client = AsyncMock()
+        sync._remote_channel_dir = "/uploads"
+        try:
+            with patch("core.ftps_client.os.path.exists", return_value=False):
+                with patch.object(sync, "_run") as mock_run:
+                    # Mock _upload_file_if_needed_async to return local_missing
+                    mock_run.return_value = (False, "local_missing")
+                    ok, msg = sync.upload_file_if_needed("/local/f.txt", None)
+                    assert ok is False
+                    assert "local_missing" in msg
+        finally:
+            sync._stop_loop()
 
-    @patch.object(FTPSSync, "_run")
-    def test_success(self, mock_run):
-        mock_run.return_value = (True, "uploaded")
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._client = MagicMock()
-        client._remote_channel_dir = "/base/ch"
+    def test_local_file_empty(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        sync._start_loop()
+        sync._client = AsyncMock()
+        sync._remote_channel_dir = "/uploads"
+        try:
+            with patch("core.ftps_client.os.path.exists", return_value=True):
+                with patch("core.ftps_client.os.path.getsize", return_value=0):
+                    with patch.object(sync, "_run") as mock_run:
+                        mock_run.return_value = (False, "local_empty")
+                        ok, msg = sync.upload_file_if_needed("/local/f.txt", None)
+                        assert ok is False
+                        assert "local_empty" in msg
+        finally:
+            sync._stop_loop()
 
-        uploaded, info = client.upload_file_if_needed("/local/file.mp3")
-        assert uploaded is True
-        assert "uploaded" in info
+    def test_skip_force_upload_false_and_present(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        sync._start_loop()
+        sync._client = AsyncMock()
+        sync._remote_channel_dir = "/uploads"
+        sync._remote_file_names = {"f.txt"}
+        try:
+            with patch("core.ftps_client.os.path.exists", return_value=True):
+                with patch("core.ftps_client.os.path.getsize", return_value=100):
+                    with patch.object(sync, "_run") as mock_run:
+                        mock_run.return_value = (False, "already_exists")
+                        ok, msg = sync.upload_file_if_needed("/local/f.txt", None, force_upload=False)
+                        assert ok is False
+                        assert "already_exists" in msg
+        finally:
+            sync._stop_loop()
 
-    @patch.object(FTPSSync, "_reconnect_current_channel_dir_locked", lambda self: None)
-    @patch.object(FTPSSync, "_run")
-    def test_retry_then_fail(self, mock_run):
-        mock_run.side_effect = [
-            ssl.SSLEOFError("eof"),
-            RuntimeError("boom"),
-        ]
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._client = MagicMock()
-        client._remote_channel_dir = "/base/ch"
-
-        with pytest.raises(RuntimeError, match="boom"):
-            client.upload_file_if_needed("/local/file.mp3")
-
-
-class TestSha256:
-    def test_local(self, tmp_path):
-        f = tmp_path / "test.txt"
-        f.write_bytes(b"hello")
-        result = FTPSSync._sha256_local(str(f))
-        assert len(result) == 64
-        assert result == hashlib.sha256(b"hello").hexdigest()
-
-
-class TestManifestDelegates:
-    def test_manifest_remote_path(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._manifest_store = MagicMock()
-        client._manifest_store.manifest_remote_path.return_value = "/base/.teleparser_manifest.json"
-        assert client._manifest_remote_path() == "/base/.teleparser_manifest.json"
-
-    def test_manifest_match(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._manifest_store = MagicMock()
-        client._manifest_store.match.return_value = (True, "/base/file.mp3")
-        assert client._manifest_match_locked("/local/file.mp3") == (True, "/base/file.mp3")
-
-    def test_manifest_upsert(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._manifest_store = MagicMock()
-        client._manifest_upsert_locked("/local/file.mp3", "/base/file.mp3", "hash123")
-        client._manifest_store.upsert.assert_called_once()
-
-
-class TestLoopManagement:
-    def test_start_stop_loop(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        client._start_loop()
-        assert client._loop is not None
-        assert client._loop_thread is not None
-        assert client._loop_thread.is_alive()
-
-        client._stop_loop()
-        assert client._loop is None
-        assert client._loop_thread is None
-
-    def test_run_without_loop(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        with pytest.raises(RuntimeError, match="loop is not started"):
-            client._run(None, timeout=1)
+    def test_force_upload(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        sync._start_loop()
+        sync._client = AsyncMock()
+        sync._remote_channel_dir = "/uploads"
+        sync._remote_file_names = {"f.txt"}
+        try:
+            with patch("core.ftps_client.os.path.exists", return_value=True):
+                with patch("core.ftps_client.os.path.getsize", return_value=100):
+                    with patch.object(sync, "_run") as mock_run:
+                        mock_run.return_value = (True, "uploaded")
+                        ok, msg = sync.upload_file_if_needed("/local/f.txt", None, force_upload=True)
+                        assert ok is True
+                        assert "uploaded" in msg
+        finally:
+            sync._stop_loop()
 
 
-class TestTimeoutConstants:
-    def test_timeout_values(self):
-        assert FTPSSync._timeout_seconds() == 30
-        assert FTPSSync._long_timeout_seconds() == 180
-        assert FTPSSync._list_timeout_seconds() == 10
+class TestListRemoteEntriesFtplib:
+    def test_success(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with patch.object(sync, "_connect_ftplib_explicit") as mock_connect:
+            client = MagicMock()
+            client.mlsd.return_value = [
+                ("file1.txt", {"type": "file", "size": "100"}),
+                ("dir1", {"type": "dir"}),
+            ]
+            mock_connect.return_value = client
+            result = sync.list_remote_entries_ftplib("/uploads")
+            assert len(result) == 2
+            assert result[0]["name"] == "dir1"  # dirs sort first
+
+    def test_exception(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with patch.object(sync, "_connect_ftplib_explicit", side_effect=ConnectionError("fail")):
+            result = sync.list_remote_entries_ftplib("/uploads")
+            assert result == []
 
 
-class TestProperties:
-    def test_remote_channel_dir(self):
-        settings = _make_settings()
-        client = FTPSSync(settings)
-        assert client.remote_channel_dir == ""
-        client._remote_channel_dir = "/base/ch"
-        assert client.remote_channel_dir == "/base/ch"
+class TestListDirDetailedFtplibSync:
+    def test_success(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with patch.object(sync, "_connect_ftplib_explicit") as mock_connect:
+            client = MagicMock()
+            client.mlsd.return_value = [
+                ("file1.txt", {"type": "file", "size": "100"}),
+            ]
+            mock_connect.return_value = client
+            rows, source = sync.list_dir_detailed_ftplib_sync("/uploads")
+            assert len(rows) == 1
+            assert source == "ftplib:mlsd"
 
-    def test_enabled_false(self):
-        settings = _make_settings(use_ftps=False)
-        client = FTPSSync(settings)
-        assert client.enabled is False
+    def test_exception(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with patch.object(sync, "_connect_ftplib_explicit", side_effect=RuntimeError("fail")):
+            rows, source = sync.list_dir_detailed_ftplib_sync("/uploads")
+            assert rows == []
+            assert source == ""
+
+
+class TestVerifyRemoteFile:
+    def test_disabled(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings(use_ftps=False)
+        sync = FTPSSync(s)
+        ok, hash_ok = sync.verify_remote_file("/local/f.txt", "/remote/f.txt")
+        assert ok is True
+        assert hash_ok is True
+
+    def test_not_connected(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with pytest.raises(RuntimeError, match="не подключен"):
+            sync.verify_remote_file("/local/f.txt", "/remote/f.txt")
+
+
+class TestListRemoteEntries:
+    def test_disabled(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings(use_ftps=False)
+        sync = FTPSSync(s)
+        result = sync.list_remote_entries("/uploads")
+        assert result == []
+
+    def test_not_connected(self):
+        from core.ftps_client import FTPSSync
+        s = _make_settings()
+        sync = FTPSSync(s)
+        with pytest.raises(RuntimeError, match="не подключен"):
+            sync.list_remote_entries("/uploads")

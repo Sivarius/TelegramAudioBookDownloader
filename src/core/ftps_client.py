@@ -441,7 +441,7 @@ class FTPSSync:
         normalized = self._normalize_remote_dir(remote_dir)
         if not normalized:
             normalized = "/"
-        rows, source = list_dir_detailed_ftplib_sync(self, normalized, limit=max(1, int(limit)))
+        rows, source = self.list_dir_detailed_ftplib_sync(normalized, limit=max(1, int(limit)))
         if not rows:
             return []
         rows.sort(key=lambda item: (str(item.get("type", "")) != "dir", str(item.get("name", "")).casefold()))
@@ -897,6 +897,10 @@ class FTPSSync:
         verify_hash: bool = False,
         local_hash: str = "",
     ) -> tuple[bool, bool]:
+        if not self.enabled:
+            return True, True
+        if not self._client:
+            raise RuntimeError("FTPS не подключен.")
         return self._run(
             self._verify_remote_file_async(
                 local_file_path,

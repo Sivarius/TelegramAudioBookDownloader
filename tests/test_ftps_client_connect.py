@@ -171,6 +171,7 @@ class TestUploadAndVerify:
 
     def test_verify_remote_file_mocked(self):
         client = FTPSSync(_make_settings())
+        client._client = MagicMock()
         client._loop = MagicMock()
         client._run = MagicMock(return_value=(True, True))
         size_match, hash_match = client.verify_remote_file("/tmp/f.mp3", "/r/f.mp3")
