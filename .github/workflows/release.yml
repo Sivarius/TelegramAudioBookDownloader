@@ -29,13 +29,13 @@ jobs:
       - name: Create release package
         run: |
           mkdir -p release
-          cp dist/DevTGParser.zuv.py release/
+          cp dist/tgab.zuv.py release/
           cp run.bat release/
           cd release
-          zip -r DevTGParser.zip DevTGParser.zuv.py run.bat
+          zip -r tgab.zip tgab.zuv.py run.bat
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: release/DevTGParser.zip
+          files: release/tgab.zip
           generate_release_notes: true

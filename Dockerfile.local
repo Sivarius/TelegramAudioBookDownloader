@@ -1,7 +1,8 @@
 FROM amatsukine/telegram-audiobook-downloader:latest
 
-# Install FastAPI, uvicorn, and python-multipart for form parsing
-RUN pip install --no-cache-dir fastapi uvicorn jinja2 python-multipart
+# Override: install any extra local deps via uv (if needed)
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
 
 # Replace src directory with updated local files
 COPY src/ /app/src/

@@ -1,5 +1,5 @@
 import sys, os, asyncio
-os.chdir('/mnt/f/wsl/DevTGParser')
+os.chdir('/mnt/f/wsl/TelegramAudiobookDownloader')
 sys.path.insert(0, 'src')
 
 # --- mocks BEFORE importing web.app ---

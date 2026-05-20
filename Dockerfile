@@ -1,33 +1,37 @@
 # ──────────────────────────────────────────────────────────────────
 #  Stage 1 — builder
 # ──────────────────────────────────────────────────────────────────
-FROM python:3.12-slim AS builder
+FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
-ENV PIP_NO_CACHE_DIR=1
+ENV UV_LINK_MODE=copy
+ENV UV_PYTHON_DOWNLOADS=0
 
 WORKDIR /app
 
-# Install build deps (wheels may need compilers for crypto libs)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    libffi-dev \
-    && rm -rf /var/lib/apt/lists/*
+# Copy dependency files
+COPY pyproject.toml uv.lock ./
 
-COPY requirements.txt .
-RUN pip install --user --no-cache-dir -r requirements.txt
+# Install deps (no dev, no project source yet)
+RUN uv sync --frozen --no-install-project --no-dev
+
+# Copy source
+COPY src/ ./src/
+
+# Build zuv bundle
+RUN uv run zuv build
 
 # ──────────────────────────────────────────────────────────────────
 #  Stage 2 — runtime
 # ──────────────────────────────────────────────────────────────────
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/app/src
 
-# Runtime deps (sqlite3, ssl)
+# Runtime deps (sqlite3, ssl, ca-cert)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libsqlite3-0 \
     libssl3 \
@@ -37,10 +41,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 # Copy installed packages from builder
-COPY --from=builder /root/.local /root/.local
+COPY --from=builder /app/.venv /app/.venv
 
-# Ensure scripts in .local are usable
-ENV PATH=/root/.local/bin:$PATH
+# Ensure scripts in .venv are usable
+ENV PATH=/app/.venv/bin:$PATH
 
 # Application code + templates + static
 COPY src/ ./src/

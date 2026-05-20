@@ -1,7 +1,7 @@
 #!/bin/bash
-# Build thin zuv bundle for TelegaParser
+# Build thin zuv bundle for TelegramAudiobookDownloader
 # Usage: ./scripts/build_zuv.sh
-# Produces: telegaparser.zuv.py (thin, ~140KB — deps install on first run)
+# Produces: tgab.zuv.py (thin, ~140KB — deps install on first run)
 
 set -e
 
@@ -53,16 +53,16 @@ rsync -av \
     --exclude='requirements*.txt' \
     --exclude='pytest.ini' \
     --exclude='.gitattributes' \
-    "$PROJECT_ROOT/" "$BUILD_DIR/telegaparser/"
+    "$PROJECT_ROOT/" "$BUILD_DIR/tgab/"
 
 # Clean up any stray artifacts that rsync might have picked up
-find "$BUILD_DIR/telegaparser" -maxdepth 1 -type d \( \
+find "$BUILD_DIR/tgab" -maxdepth 1 -type d \( \
     -name 'F:*' -o -name '.git' -o -name '.venv' -o -name '.zuv' \
     -o -name '__pycache__' -o -name '.pytest_cache' \
     -o -name 'downloads' -o -name 'data' \
 \) -exec rm -rf {} + 2>/dev/null || true
 
-find "$BUILD_DIR/telegaparser" -maxdepth 1 -type f \( \
+find "$BUILD_DIR/tgab" -maxdepth 1 -type f \( \
     -name '*.session' -o -name '*.session-*' \
     -name '*.sqlite3' -o -name '*.sqlite3-*' \
     -name 'debug.log.txt' -o -name 'coverage.json' -o -name '.coverage' \
@@ -70,19 +70,19 @@ find "$BUILD_DIR/telegaparser" -maxdepth 1 -type f \( \
     -name '*.pyc' \
 \) -delete 2>/dev/null || true
 
-cd "$BUILD_DIR/telegaparser"
+cd "$BUILD_DIR/tgab"
 
 # Build with uv (requires zuv in dev deps)
 uv run zuv build
 
 # Copy result back
-if [ -f "dist/telegaparser.zuv.py" ]; then
-    cp "dist/telegaparser.zuv.py" "$PROJECT_ROOT/telegaparser.zuv.py"
+if [ -f "dist/tgab.zuv.py" ]; then
+    cp "dist/tgab.zuv.py" "$PROJECT_ROOT/tgab.zuv.py"
     echo "=== Done ==="
-    echo "Output: $PROJECT_ROOT/telegaparser.zuv.py"
-    ls -lh "$PROJECT_ROOT/telegaparser.zuv.py"
+    echo "Output: $PROJECT_ROOT/tgab.zuv.py"
+    ls -lh "$PROJECT_ROOT/tgab.zuv.py"
 else
-    echo "ERROR: Build failed — dist/telegaparser.zuv.py not found"
+    echo "ERROR: Build failed — dist/tgab.zuv.py not found"
     exit 1
 fi
 

@@ -23,8 +23,8 @@
 
 ```bash
 # Клонировать репозиторий
-git clone https://github.com/<user>/DevTGParser.git
-cd DevTGParser
+git clone https://github.com/<user>/TelegramAudiobookDownloader.git
+cd TelegramAudiobookDownloader
 
 # Синхронизировать зависимости (venv создаётся автоматически)
 uv sync --all-groups
@@ -47,7 +47,7 @@ uv run src/web_app.py
 uv run zuv build
 ```
 
-Появится `dist/DevTGParser.zuv.py` (~226 KB). Рядом положить `run.bat` — Windows-пользователь запускает и получает рабочее приложение с авто-установкой зависимостей.
+Появится `dist/tgab.zuv.py` (~226 KB). Рядом положить `run.bat` — Windows-пользователь запускает и получает рабочее приложение с авто-установкой зависимостей.
 
 > Данные (`.env`, сессии, БД, загрузки) хранятся в папке `data/` — она не стирается при обновлении бандла (благодаря `volume = "data"` в `pyproject.toml`).
 
@@ -144,7 +144,7 @@ src/
 ## CI / CD
 
 - **CI** (`.github/workflows/ci.yml`) — на каждый push/PR: pytest + ruff + mypy + coverage (Codecov) на Python 3.13.
-- **Release** (`.github/workflows/release.yml`) — на git tag `v*`: автоматическая сборка zuv-бандла и публикация `DevTGParser.zip` в GitHub Releases.
+- **Release** (`.github/workflows/release.yml`) — на git tag `v*`: автоматическая сборка zuv-бандла и публикация `tgab.zip` в GitHub Releases.
 
 ## Лицензия
 

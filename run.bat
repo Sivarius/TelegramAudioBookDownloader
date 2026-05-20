@@ -1,10 +1,10 @@
 @echo off
-REM TelegaParser - Windows launcher (zuv bundle).
-REM Run telegaparser.zuv.py with uv (auto-installs uv if missing).
+REM TelegramAudiobookDownloader - Windows launcher (zuv bundle).
+REM Run tgab.zuv.py with uv (auto-installs uv if missing).
 setlocal EnableDelayedExpansion
 
 set "DIR=%~dp0"
-set "BUNDLE=%DIR%DevTGParser.zuv.py"
+set "BUNDLE=%DIR%tgab.zuv.py"
 
 REM cd to bundle dir so .env next to it is picked up by dotenv
 cd /d "%DIR%"
@@ -25,7 +25,7 @@ if errorlevel 1 (
 REM --- bundle exists? ---
 if not exist "%BUNDLE%" (
     echo ERROR: Bundle not found: %BUNDLE%
-    echo Make sure telegaparser.zuv.py is in the same folder as this .bat file.
+    echo Make sure tgab.zuv.py is in the same folder as this .bat file.
     pause
     exit /b 1
 )
@@ -36,7 +36,7 @@ set "PYTHONPATH="
 set "PYTHONNOUSERSITE=1"
 
 REM --- launch ---
-echo Starting TelegaParser...
+echo Starting TelegramAudiobookDownloader...
 uv run "%BUNDLE%"
 
 endlocal

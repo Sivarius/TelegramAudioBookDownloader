@@ -1,4 +1,4 @@
-"""Pytest fixtures for DevTGParser integration tests."""
+"""Pytest fixtures for TelegramAudiobookDownloader integration tests."""
 
 import asyncio
 import sys

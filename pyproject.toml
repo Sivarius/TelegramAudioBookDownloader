@@ -1,7 +1,7 @@
 [project]
-name = "telegaparser"
+name = "tgab"
 version = "0.1.0"
-description = "Telegram audio book parser and downloader"
+description = "Telegram audiobook downloader (Web UI + Telethon)"
 requires-python = ">=3.13"
 dependencies = [
     "telethon==1.38.1",

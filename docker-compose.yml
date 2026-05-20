@@ -1,8 +1,8 @@
 services:
-  telegaparser:
+  tgab:
     image: amatsukine/telegram-audiobook-downloader:latest
     pull_policy: always
-    container_name: telegaparser
+    container_name: tgab
     restart: unless-stopped
     init: true
     environment:
