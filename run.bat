@@ -6,6 +6,9 @@ setlocal EnableDelayedExpansion
 set "DIR=%~dp0"
 set "BUNDLE=%DIR%telegaparser.zuv.py"
 
+REM cd to bundle dir so .env next to it is picked up by dotenv
+cd /d "%DIR%"
+
 REM --- uv check & install ---
 where uv >nul 2>nul
 if errorlevel 1 (
