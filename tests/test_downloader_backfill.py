@@ -10,7 +10,7 @@ import pytest
 from core.downloader_backfill import initial_backfill
 
 
-def _make_message(msg_id: int, has_file: bool = True) -> Message:
+def _make_message(msg_id: int, has_file: bool = True) -> MagicMock:
     """Return a mock Message with minimal attributes."""
     msg = MagicMock()
     msg.id = msg_id
