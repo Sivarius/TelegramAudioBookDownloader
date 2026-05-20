@@ -15,6 +15,41 @@
 - Веб-UI на FastAPI + Jinja2 (bootstrap5).
 - Поддержка MTProxy.
 - Docker / docker-compose готовность.
+- Автоматические GitHub Releases с готовым Windows-пакетом (`.bat` + `zuv`-бандл).
+
+## Быстрый старт (uv — рекомендуемый способ)
+
+Проект управляется через [uv](https://docs.astral.sh/uv/) (менеджер зависимостей + Python).
+
+```bash
+# Клонировать репозиторий
+git clone https://github.com/<user>/DevTGParser.git
+cd DevTGParser
+
+# Синхронизировать зависимости (venv создаётся автоматически)
+uv sync --all-groups
+
+# Скопировать и заполнить .env
+cp .env.example .env
+# Отредактировать .env: API_ID, API_HASH, PHONE, CHANNEL_ID и др.
+
+# Запустить веб-интерфейс
+uv run src/web_app.py
+```
+
+Браузер откроется автоматически на `http://127.0.0.1:8080`.
+
+### Альтернатива: zuv-бандл (для Windows / друзьям)
+
+Если нужно передать кому-то один файл — собрать zuv-бандл:
+
+```bash
+uv run zuv build
+```
+
+Появится `dist/DevTGParser.zuv.py` (~226 KB). Рядом положить `run.bat` — Windows-пользователь запускает и получает рабочее приложение с авто-установкой зависимостей.
+
+> Данные (`.env`, сессии, БД, загрузки) хранятся в папке `data/` — она не стирается при обновлении бандла (благодаря `volume = "data"` в `pyproject.toml`).
 
 ## Быстрый старт (Docker)
 
@@ -24,7 +59,6 @@ Docker Desktop должен быть включён с WSL integration для т
 Если `docker` недоступен внутри WSL:
 
 ```bash
-# Установите docker CLI внутри WSL:
 sudo apt-get update
 sudo apt-get install -y ca-certificates curl
 sudo install -m 0755 -d /etc/apt/keyrings
@@ -55,7 +89,7 @@ sudo apt-get install -y docker-ce-cli docker-buildx-plugin docker-compose-plugin
 |---|---|---|
 | `API_ID` | Telegram API ID (my.telegram.org) | `12345` |
 | `API_HASH` | Telegram API Hash | `abc...` |
-| `PHONE` | Номер телефона (+79...) | `+79001234567` |
+| `PHONE` | Номер телефона (+79...) | `+790****4567` |
 | `CHANNEL_ID` | ID или username канала | `@mychannel` или `-1001234567890` |
 | `DOWNLOAD_DIR` | Локальная папка загрузок | `downloads` |
 | `USE_SFTP` / `USE_FTPS` | Включить удалённую загрузку | `1` или `0` |
@@ -66,22 +100,22 @@ sudo apt-get install -y docker-ce-cli docker-buildx-plugin docker-compose-plugin
 
 См. полный список в `.env.example`.
 
-## Локальный запуск (без Docker)
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python src/web_app.py
-```
-
 ## Разработка
 
 ```bash
-pip install -r requirements-dev.txt
-pytest
-ruff check src/
-mypy src/
+uv sync --all-groups
+
+# Тесты
+uv run pytest
+
+# С покрытием
+uv run pytest --cov=src --cov-report=html
+
+# Линтер
+uv run ruff check src/
+
+# Типизация
+uv run mypy src/ --ignore-missing-imports
 ```
 
 ## Структура проекта
@@ -106,6 +140,11 @@ src/
 │   ├── ftps_client.py     # FTPS-клиент
 │   └── hash_utils.py      # SHA-256 утилиты
 ```
+
+## CI / CD
+
+- **CI** (`.github/workflows/ci.yml`) — на каждый push/PR: pytest + ruff + mypy + coverage (Codecov) на Python 3.13.
+- **Release** (`.github/workflows/release.yml`) — на git tag `v*`: автоматическая сборка zuv-бандла и публикация `DevTGParser.zip` в GitHub Releases.
 
 ## Лицензия
 
