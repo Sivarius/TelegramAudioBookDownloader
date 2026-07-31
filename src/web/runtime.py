@@ -65,7 +65,7 @@ auth_status = {
 proxy_status = {
     "enabled": False,
     "available": False,
-    "message": "MTProxy не используется.",
+    "message": "Прокси не используется.",
     "updated_at": "",
 }
 sftp_status = {

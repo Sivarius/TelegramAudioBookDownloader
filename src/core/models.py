@@ -2,6 +2,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+# Proxy modes supported by create_telegram_client / UI
+PROXY_TYPES = frozenset({"none", "mtproxy", "socks5", "http"})
+
+
 @dataclass(frozen=True)
 class Settings:
     api_id: int
@@ -34,3 +38,22 @@ class Settings:
     ftps_upload_concurrency: int
     cleanup_local_after_ftps: bool
     ftps_verify_hash: bool = True
+    # Network proxy (SOCKS5 / HTTP). MTProxy uses use_mtproxy + mtproxy_link.
+    # proxy_type: none | mtproxy | socks5 | http
+    proxy_type: str = "none"
+    proxy_host: str = ""
+    proxy_port: int = 0
+    proxy_username: str = ""
+    proxy_password: str = ""
+
+    def effective_proxy_type(self) -> str:
+        """Resolve proxy mode with backward-compatible use_mtproxy flag."""
+        raw = (self.proxy_type or "none").strip().lower()
+        if raw in PROXY_TYPES and raw != "none":
+            return raw
+        if self.use_mtproxy:
+            return "mtproxy"
+        return "none"
+
+    def uses_any_proxy(self) -> bool:
+        return self.effective_proxy_type() != "none"

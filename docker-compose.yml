@@ -20,6 +20,12 @@ services:
       DOWNLOAD_CONCURRENCY: ${DOWNLOAD_CONCURRENCY:-3}
       USE_MTPROXY: ${USE_MTPROXY:-0}
       MTPROXY_LINK: ${MTPROXY_LINK:-}
+      # Proxy: none | mtproxy | socks5 | http (USE_MTPROXY=1 still maps to mtproxy)
+      PROXY_TYPE: ${PROXY_TYPE:-}
+      PROXY_HOST: ${PROXY_HOST:-}
+      PROXY_PORT: ${PROXY_PORT:-}
+      PROXY_USERNAME: ${PROXY_USERNAME:-}
+      PROXY_PASSWORD: ${PROXY_PASSWORD:-}
       USE_SFTP: ${USE_SFTP:-0}
       SFTP_HOST: ${SFTP_HOST:-}
       SFTP_PORT: ${SFTP_PORT:-22}
@@ -43,6 +49,12 @@ services:
       AUTO_CHECK_INTERVAL_SECONDS: ${AUTO_CHECK_INTERVAL_SECONDS:-7200}
     ports:
       - "${APP_HTTP_PORT:-8080}:8080"
+    # Persistent data survives image pull/recreate:
+    #   data/bot_data.sqlite3 (+ -wal/-shm) — settings, channels, download state
+    #   data/user_session.session* — Telethon auth session
+    #   data/debug.log.txt — optional debug log
+    #   downloads/ — media files
+    # Only /app/src and .venv come from the image; never mount over /app/data.
     volumes:
       - ./downloads:/app/downloads
       - ./data:/app/data

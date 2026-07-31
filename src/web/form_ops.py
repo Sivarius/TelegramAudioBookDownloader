@@ -45,6 +45,14 @@ def _load_saved_form(db_or_path) -> dict:
             "to_index": "",
             "use_mtproxy": (db.get_setting("USE_MTPROXY") or "0") == "1",
             "mtproxy_link": db.get_setting("MTPROXY_LINK") or "",
+            "proxy_type": (
+                (db.get_setting("PROXY_TYPE") or "").strip().lower()
+                or ("mtproxy" if (db.get_setting("USE_MTPROXY") or "0") == "1" else "none")
+            ),
+            "proxy_host": db.get_setting("PROXY_HOST") or "",
+            "proxy_port": db.get_setting("PROXY_PORT") or "1080",
+            "proxy_username": db.get_setting("PROXY_USERNAME") or "",
+            "proxy_password": db.get_setting("PROXY_PASSWORD") or "",
             "use_sftp": (db.get_setting("USE_SFTP") or "0") == "1",
             "sftp_host": db.get_setting("SFTP_HOST") or "",
             "sftp_port": db.get_setting("SFTP_PORT") or "22",
@@ -113,6 +121,11 @@ def _form_from_request(db_path: Path, form_data: dict) -> dict:
         "to_index": _get("to_index", ""),
         "use_mtproxy": _checkbox("use_mtproxy"),
         "mtproxy_link": _get("mtproxy_link", saved["mtproxy_link"]),
+        "proxy_type": (_get("proxy_type", saved.get("proxy_type") or "none") or "none").lower(),
+        "proxy_host": _get("proxy_host", saved.get("proxy_host") or ""),
+        "proxy_port": _get("proxy_port", saved.get("proxy_port") or "1080"),
+        "proxy_username": _get("proxy_username", saved.get("proxy_username") or ""),
+        "proxy_password": _get("proxy_password", saved.get("proxy_password") or ""),
         "use_sftp": _checkbox("use_sftp"),
         "sftp_host": _get("sftp_host", saved["sftp_host"]),
         "sftp_port": _get("sftp_port", saved["sftp_port"]),
@@ -157,8 +170,19 @@ def _build_settings(form: dict, require_channel: bool = True) -> Settings:
     if download_concurrency < 1:
         download_concurrency = 1
 
-    if form.get("use_mtproxy") and not form.get("mtproxy_link"):
+    proxy_type = (form.get("proxy_type") or "none").strip().lower()
+    # Backward compat: old checkbox still accepted if proxy_type not set to socks/http
+    if form.get("use_mtproxy") and proxy_type in {"", "none"}:
+        proxy_type = "mtproxy"
+    if proxy_type not in {"none", "mtproxy", "socks5", "http"}:
+        proxy_type = "none"
+
+    if proxy_type == "mtproxy" and not form.get("mtproxy_link"):
         raise ValueError("Включен MTProxy, но строка прокси пустая.")
+    proxy_port = _safe_int(form.get("proxy_port"), 0)
+    if proxy_type in {"socks5", "http"}:
+        if not form.get("proxy_host") or proxy_port <= 0:
+            raise ValueError(f"Для {proxy_type.upper()} укажите host и port.")
 
     sftp_port = _safe_int(form.get("sftp_port"), 22)
     if sftp_port <= 0:
@@ -192,8 +216,13 @@ def _build_settings(form: dict, require_channel: bool = True) -> Settings:
         session_name=form.get("session_name"),
         startup_scan_limit=scan_limit,
         download_concurrency=download_concurrency,
-        use_mtproxy=bool(form.get("use_mtproxy")),
+        use_mtproxy=(proxy_type == "mtproxy"),
         mtproxy_link=form.get("mtproxy_link") or "",
+        proxy_type=proxy_type,
+        proxy_host=(form.get("proxy_host") or "").strip(),
+        proxy_port=proxy_port if proxy_type in {"socks5", "http"} else 0,
+        proxy_username=(form.get("proxy_username") or "").strip(),
+        proxy_password=form.get("proxy_password") or "",
         use_sftp=bool(form.get("use_sftp")),
         sftp_host=form.get("sftp_host"),
         sftp_port=sftp_port,
@@ -277,20 +306,65 @@ def _clear_phone_code_hash(db_or_path) -> None:
         db.set_setting("PHONE_CODE_HASH", "")
 
 
-async def _validate_proxy(settings: Settings) -> tuple[bool, str]:
-    if not settings.use_mtproxy:
-        return True, "MTProxy выключен."
+def _settings_proxy_kind(settings) -> str:
+    """Resolve proxy kind from Settings or test doubles."""
+    getter = getattr(settings, "effective_proxy_type", None)
+    if callable(getter):
+        try:
+            kind = getter()
+            if isinstance(kind, str) and kind:
+                return kind.strip().lower()
+        except Exception:
+            pass
+    if bool(getattr(settings, "use_mtproxy", False)):
+        return "mtproxy"
+    raw = getattr(settings, "proxy_type", None)
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip().lower()
+    return "none"
 
-    client = create_telegram_client(settings)
+
+async def _validate_proxy(settings: Settings) -> tuple[bool, str]:
+    proxy_kind = _settings_proxy_kind(settings)
+    if proxy_kind == "none":
+        return True, "Прокси выключен."
+
+    from core.mtproxy import describe_mtproxy_error, parse_mtproxy_endpoint
+    from telethon.sessions import MemorySession
+
+    label = proxy_kind.upper()
+    detail = ""
+    if proxy_kind == "mtproxy":
+        try:
+            endpoint = parse_mtproxy_endpoint(settings.mtproxy_link)
+            mode = {"plain": "classic", "dd": "secure/dd", "ee": "Fake-TLS/ee"}.get(
+                endpoint.kind, endpoint.kind
+            )
+            detail = f"{endpoint.host}:{endpoint.port}, {mode}"
+        except Exception as exc:
+            return False, describe_mtproxy_error(exc)
+    else:
+        detail = f"{getattr(settings, 'proxy_host', '')}:{getattr(settings, 'proxy_port', '')}"
+
+    client = None
     try:
-        await asyncio.wait_for(client.connect(), timeout=12)
+        # MemorySession: probe connectivity without locking on-disk Telethon session.
+        client = create_telegram_client(settings, session=MemorySession())
+        await asyncio.wait_for(client.connect(), timeout=20)
         if not client.is_connected():
-            return False, "MTProxy: подключение не установлено."
-        return True, "MTProxy: подключение установлено."
+            return False, f"{label}: подключение не установлено."
+        return True, f"{label}: подключение установлено ({detail})."
     except Exception as exc:
-        return False, f"MTProxy: ошибка подключения ({exc})."
+        logging.warning("Proxy validation failed (%s): %s", proxy_kind, exc, exc_info=True)
+        if proxy_kind == "mtproxy":
+            return False, describe_mtproxy_error(exc)
+        return False, f"{label}: ошибка подключения ({exc})."
     finally:
-        await client.disconnect()
+        if client is not None:
+            try:
+                await client.disconnect()
+            except Exception:
+                logging.debug("Proxy validate disconnect failed", exc_info=True)
 
 
 async def _validate_sftp(settings: Settings) -> tuple[bool, str]:

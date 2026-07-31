@@ -19,12 +19,22 @@ def persist_runtime_state(deps: dict, form: dict, settings) -> None:
 async def validate_stack(deps: dict, form: dict, settings, include_proxy: bool):
     async def _validate_proxy():
         proxy_ok, proxy_message = await deps["validate_proxy"](settings)
-        if settings.use_mtproxy:
+        uses_proxy = False
+        uses_fn = getattr(settings, "uses_any_proxy", None)
+        if callable(uses_fn):
+            try:
+                result = uses_fn()
+                uses_proxy = bool(result) if isinstance(result, bool) else bool(getattr(settings, "use_mtproxy", False))
+            except Exception:
+                uses_proxy = bool(getattr(settings, "use_mtproxy", False))
+        else:
+            uses_proxy = bool(getattr(settings, "use_mtproxy", False))
+        if uses_proxy:
             deps["set_proxy_status"](True, proxy_ok, proxy_message)
             if not proxy_ok:
                 return False, proxy_message
         else:
-            deps["set_proxy_status"](False, True, "MTProxy не используется.")
+            deps["set_proxy_status"](False, True, "Прокси не используется.")
         return True, None
 
     async def _validate_sftp():

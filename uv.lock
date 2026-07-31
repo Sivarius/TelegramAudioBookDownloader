@@ -791,6 +791,15 @@ wheels = [
 ]
 
 [[package]]
+name = "pysocks"
+version = "1.7.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/bd/11/293dd436aea955d45fc4e8a35b6ae7270f5b8e00b53cf6c024c83b657a11/PySocks-1.7.1.tar.gz", hash = "sha256:3f8804571ebe159c380ac6de37643bb4685970655d3bba243530d6558b799aa0", size = 284429, upload-time = "2019-09-20T02:07:35.714Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8d/59/b4572118e098ac8e46e399a1dd0f2d85403ce8bbaad9ec79373ed6badaf9/PySocks-1.7.1-py3-none-any.whl", hash = "sha256:2725bd0a9925919b9b51739eea5f9e2bae91e83288108a9ad338b2e3a4435ee5", size = 16725, upload-time = "2019-09-20T02:06:22.938Z" },
+]
+
+[[package]]
 name = "pytest"
 version = "9.0.3"
 source = { registry = "https://pypi.org/simple" }
@@ -949,8 +958,18 @@ wheels = [
 ]
 
 [[package]]
+name = "telethonfaketls"
+version = "2022.4.4.16.37.38.728726"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cryptography" },
+    { name = "telethon" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/24/3a/fc856b056e2df014c62214eb441f0ec1cf1e0d94d04b27cd3bb317e2538b/TelethonFakeTLS-2022.4.4.16.37.38.728726.tar.gz", hash = "sha256:1a3c63ad2ec50c24f89256cd006273238248a9b5197aa80564f4477faa095aa7", size = 16667, upload-time = "2022-04-04T12:07:57.297Z" }
+
+[[package]]
 name = "tgab"
-version = "0.1.0"
+version = "1.0.1"
 source = { virtual = "." }
 dependencies = [
     { name = "aioftp" },
@@ -958,9 +977,11 @@ dependencies = [
     { name = "fastapi" },
     { name = "jinja2" },
     { name = "paramiko" },
+    { name = "pysocks" },
     { name = "python-dotenv" },
     { name = "python-multipart" },
     { name = "telethon" },
+    { name = "telethonfaketls" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "zuv" },
 ]
@@ -983,9 +1004,11 @@ requires-dist = [
     { name = "fastapi", specifier = "==0.115.6" },
     { name = "jinja2", specifier = "==3.1.4" },
     { name = "paramiko", specifier = "==3.4.1" },
+    { name = "pysocks", specifier = ">=1.7.1" },
     { name = "python-dotenv", specifier = "==1.0.1" },
     { name = "python-multipart", specifier = ">=0.0.20" },
     { name = "telethon", specifier = "==1.38.1" },
+    { name = "telethonfaketls", specifier = ">=2022.4.4" },
     { name = "uvicorn", extras = ["standard"], specifier = "==0.34.0" },
     { name = "zuv", specifier = ">=0.5.4" },
 ]

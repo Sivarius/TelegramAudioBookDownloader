@@ -39,14 +39,17 @@ class TestToBool:
         assert _to_bool(value) is expected
 
 
+_PLAIN_SECRET = "0123456789abcdef0123456789abcdef"
+
+
 class TestParseMtproxyLink:
     def test_valid(self) -> None:
-        link = "server=proxy.example.com&port=443&secret=abc123"
-        assert parse_mtproxy_link(link) == ("proxy.example.com", 443, "abc123")
+        link = f"server=proxy.example.com&port=443&secret={_PLAIN_SECRET}"
+        assert parse_mtproxy_link(link) == ("proxy.example.com", 443, _PLAIN_SECRET)
 
     def test_with_scheme(self) -> None:
-        link = "https://t.me/proxy?server=proxy.example.com&port=443&secret=abc123"
-        assert parse_mtproxy_link(link) == ("proxy.example.com", 443, "abc123")
+        link = f"https://t.me/proxy?server=proxy.example.com&port=443&secret={_PLAIN_SECRET}"
+        assert parse_mtproxy_link(link) == ("proxy.example.com", 443, _PLAIN_SECRET)
 
     def test_empty(self) -> None:
         with pytest.raises(ValueError, match="MTPROXY_LINK is empty"):
@@ -54,15 +57,19 @@ class TestParseMtproxyLink:
 
     def test_missing_server(self) -> None:
         with pytest.raises(ValueError, match="Invalid MTPROXY_LINK"):
-            parse_mtproxy_link("port=443&secret=abc")
+            parse_mtproxy_link(f"port=443&secret={_PLAIN_SECRET}")
 
     def test_invalid_port(self) -> None:
         with pytest.raises(ValueError, match="Invalid MTProxy port"):
-            parse_mtproxy_link("server=x&port=abc&secret=s")
+            parse_mtproxy_link(f"server=x&port=abc&secret={_PLAIN_SECRET}")
 
     def test_port_out_of_range(self) -> None:
         with pytest.raises(ValueError, match="Invalid MTProxy port range"):
-            parse_mtproxy_link("server=x&port=99999&secret=s")
+            parse_mtproxy_link(f"server=x&port=99999&secret={_PLAIN_SECRET}")
+
+    def test_invalid_secret_rejected(self) -> None:
+        with pytest.raises(ValueError, match="Invalid MTProxy secret"):
+            parse_mtproxy_link("server=x&port=443&secret=not-a-secret!!")
 
 
 class TestSanitizeFolderName:
@@ -149,7 +156,7 @@ class TestLoadSettings:
             "CHANNEL_ID": "ch",
             "USE_MTPROXY": "1",
         })
-        with pytest.raises(ValueError, match="USE_MTPROXY is enabled but MTPROXY_LINK is empty"):
+        with pytest.raises(ValueError, match="MTPROXY_LINK is empty"):
             load_settings(db)
 
     @patch.dict(os.environ, {}, clear=True)

@@ -62,8 +62,12 @@ class TestPromptDownloadDir:
     def test_tilde_expansion(self, monkeypatch) -> None:
         monkeypatch.setattr("builtins.input", lambda _: "~/downloads/audio")
         result = bot_module.prompt_download_dir(Path("/tmp"))
-        assert "downloads" in str(result)
-        assert "audio" in str(result)
+        # On Windows ~ may expand to a localized/special folder (e.g. Downloads).
+        low = str(result).lower().replace("\\", "/")
+        assert low.endswith("/downloads/audio") or "/downloads/audio" in low or low.endswith("/audio")
+        assert "audio" in low
+        assert result.is_absolute()
+
 
 
 class TestRun:

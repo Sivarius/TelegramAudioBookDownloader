@@ -51,11 +51,20 @@ class TestCreateTelegramClient:
             ftps_verify_hash=True,
         )
         create_telegram_client(settings)
-        mock_client.assert_called_once_with("sess", 1, "abc")
+        mock_client.assert_called_once_with(
+            "sess",
+            1,
+            "abc",
+            connection_retries=5,
+            retry_delay=1,
+            timeout=30,
+            request_retries=5,
+            auto_reconnect=True,
+        )
 
     @patch("core.telegram_client.TelegramClient")
-    @patch("core.telegram_client.parse_mtproxy_link", return_value=("proxy.host", 443, "secret"))
-    def test_with_mtproxy(self, mock_parse: MagicMock, mock_client: MagicMock) -> None:
+    def test_with_mtproxy(self, mock_client: MagicMock) -> None:
+        secret = "0123456789abcdef0123456789abcdef"
         settings = Settings(
             api_id=1,
             api_hash="abc",
@@ -66,7 +75,7 @@ class TestCreateTelegramClient:
             startup_scan_limit=200,
             download_concurrency=3,
             use_mtproxy=True,
-            mtproxy_link="server=proxy.host&port=443&secret=secret",
+            mtproxy_link=f"server=proxy.host&port=443&secret={secret}",
             use_sftp=False,
             sftp_host="",
             sftp_port=22,
@@ -90,9 +99,147 @@ class TestCreateTelegramClient:
         )
         create_telegram_client(settings)
         assert mock_client.call_count == 1
-        _, api_id, api_hash = mock_client.call_args[0]
-        assert api_id == 1
-        assert api_hash == "abc"
+        args, kwargs = mock_client.call_args
+        assert args[1] == 1
+        assert args[2] == "abc"
+        assert kwargs["proxy"] == ("proxy.host", 443, secret)
+        assert kwargs["connection_retries"] == 5
+        assert kwargs["auto_reconnect"] is True
+
+    @patch("core.telegram_client.TelegramClient")
+    def test_with_socks5(self, mock_client: MagicMock) -> None:
+        settings = Settings(
+            api_id=1,
+            api_hash="abc",
+            phone="+1",
+            channel="ch",
+            download_dir=Path("downloads"),
+            session_name="sess",
+            startup_scan_limit=200,
+            download_concurrency=3,
+            use_mtproxy=False,
+            mtproxy_link="",
+            use_sftp=False,
+            sftp_host="",
+            sftp_port=22,
+            sftp_username="",
+            sftp_password="",
+            sftp_remote_dir="/uploads",
+            cleanup_local_after_sftp=False,
+            use_ftps=False,
+            ftps_host="",
+            ftps_port=21,
+            ftps_username="",
+            ftps_password="",
+            ftps_remote_dir="/uploads",
+            ftps_encoding="auto",
+            ftps_verify_tls=True,
+            ftps_passive_mode=True,
+            ftps_security_mode="explicit",
+            ftps_upload_concurrency=2,
+            cleanup_local_after_ftps=False,
+            ftps_verify_hash=True,
+            proxy_type="socks5",
+            proxy_host="127.0.0.1",
+            proxy_port=1080,
+            proxy_username="u",
+            proxy_password="p",
+        )
+        create_telegram_client(settings)
+        import socks
+
+        _, kwargs = mock_client.call_args
+        assert kwargs["proxy"] == (socks.SOCKS5, "127.0.0.1", 1080, True, "u", "p")
+
+    @patch("core.telegram_client.TelegramClient")
+    def test_with_http_proxy(self, mock_client: MagicMock) -> None:
+        settings = Settings(
+            api_id=1,
+            api_hash="abc",
+            phone="+1",
+            channel="ch",
+            download_dir=Path("downloads"),
+            session_name="sess",
+            startup_scan_limit=200,
+            download_concurrency=3,
+            use_mtproxy=False,
+            mtproxy_link="",
+            use_sftp=False,
+            sftp_host="",
+            sftp_port=22,
+            sftp_username="",
+            sftp_password="",
+            sftp_remote_dir="/uploads",
+            cleanup_local_after_sftp=False,
+            use_ftps=False,
+            ftps_host="",
+            ftps_port=21,
+            ftps_username="",
+            ftps_password="",
+            ftps_remote_dir="/uploads",
+            ftps_encoding="auto",
+            ftps_verify_tls=True,
+            ftps_passive_mode=True,
+            ftps_security_mode="explicit",
+            ftps_upload_concurrency=2,
+            cleanup_local_after_ftps=False,
+            ftps_verify_hash=True,
+            proxy_type="http",
+            proxy_host="proxy.local",
+            proxy_port=3128,
+        )
+        create_telegram_client(settings)
+        import socks
+
+        _, kwargs = mock_client.call_args
+        assert kwargs["proxy"][0] == socks.HTTP
+        assert kwargs["proxy"][1:3] == ("proxy.local", 3128)
+
+    @patch("core.telegram_client.TelegramClient")
+    def test_with_ee_mtproxy_uses_faketls(self, mock_client: MagicMock) -> None:
+        # ee + 16-byte secret + domain "site.com" as hex
+        domain_hex = "site.com".encode().hex()
+        secret_body = "0123456789abcdef0123456789abcdef"
+        ee_secret = f"ee{secret_body}{domain_hex}"
+        settings = Settings(
+            api_id=1,
+            api_hash="abc",
+            phone="+1",
+            channel="ch",
+            download_dir=Path("downloads"),
+            session_name="sess",
+            startup_scan_limit=200,
+            download_concurrency=3,
+            use_mtproxy=True,
+            mtproxy_link=f"server=proxy.host&port=443&secret={ee_secret}",
+            use_sftp=False,
+            sftp_host="",
+            sftp_port=22,
+            sftp_username="",
+            sftp_password="",
+            sftp_remote_dir="/uploads",
+            cleanup_local_after_sftp=False,
+            use_ftps=False,
+            ftps_host="",
+            ftps_port=21,
+            ftps_username="",
+            ftps_password="",
+            ftps_remote_dir="/uploads",
+            ftps_encoding="auto",
+            ftps_verify_tls=True,
+            ftps_passive_mode=True,
+            ftps_security_mode="explicit",
+            ftps_upload_concurrency=2,
+            cleanup_local_after_ftps=False,
+            ftps_verify_hash=True,
+        )
+        create_telegram_client(settings)
+        args, kwargs = mock_client.call_args
+        from TelethonFakeTLS import ConnectionTcpMTProxyFakeTLS
+
+        assert kwargs["connection"] is ConnectionTcpMTProxyFakeTLS
+        # FakeTLS receives secret without leading ee
+        assert kwargs["proxy"][2] == f"{secret_body}{domain_hex}"
 
 
 @pytest.mark.asyncio

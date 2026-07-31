@@ -11,8 +11,9 @@
             ({{ auth_status.message }})
           </div>
           <div class="status-pill" id="status-proxy">
-            MTProxy:
+            Прокси:
             {% if proxy_status.enabled %}{% if proxy_status.available %}<span class="run">подключение установлено</span>{% else %}<span class="stop">ошибка подключения</span>{% endif %}{% else %}<span class="stop">не используется</span>{% endif %}
+            {% if proxy_status.message %} ({{ proxy_status.message }}){% endif %}
           </div>
           <div class="status-pill" id="status-ftps">
             FTPS:
@@ -86,6 +87,13 @@
 
       <p class="note">Статус обновляется через SSE без постоянного опроса `GET /status`.</p>
       <div id="debug-box" class="debug-box">
+        <div class="debug-toolbar">
+          <label class="check-row">
+            <input id="debug-autoscroll" type="checkbox" checked>
+            <span>Автопрокрутка</span>
+          </label>
+          <span class="sub">Снимите галочку, чтобы читать логи без прыжка вниз</span>
+        </div>
         <pre id="debug-log" class="debug-log">Debug disabled.</pre>
       </div>
 

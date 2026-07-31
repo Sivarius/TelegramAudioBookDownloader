@@ -158,7 +158,8 @@ export function applyStatusPayload(status) {
     proxyText = status.proxy_available ? 'подключение установлено' : 'ошибка подключения';
     proxyClass = status.proxy_available ? 'run' : 'stop';
   }
-  setHtml('status-proxy', `MTProxy: <span class="${proxyClass}">${proxyText}</span>`);
+  const proxyMsg = status.proxy_message ? ` (${escapeHtml(status.proxy_message)})` : '';
+  setHtml('status-proxy', `Прокси: <span class="${proxyClass}">${proxyText}</span>${proxyMsg}`);
 
   let sftpText = 'не используется';
   let sftpClass = 'stop';

@@ -1,24 +1,106 @@
-from typing import Optional, Set
+from typing import Any, Optional, Set, Union
 
 from telethon import TelegramClient, connection, utils
 from telethon.tl.custom.message import Message
 
-from core.config import parse_mtproxy_link
 from core.models import Settings
+from core.mtproxy import (
+    describe_mtproxy_error,
+    install_mtproxy_codec_guard,
+    parse_mtproxy_endpoint,
+)
 
 
-def create_telegram_client(settings: Settings) -> TelegramClient:
-    if settings.use_mtproxy:
-        host, port, secret = parse_mtproxy_link(settings.mtproxy_link)
+# Install once on import: convert garbage packet lengths to ConnectionError.
+install_mtproxy_codec_guard()
+
+_COMMON_CLIENT_KW = {
+    "connection_retries": 5,
+    "retry_delay": 1,
+    "timeout": 30,
+    "request_retries": 5,
+    "auto_reconnect": True,
+}
+
+
+def _build_socks_or_http_proxy(settings: Settings) -> tuple:
+    """Build PySocks-compatible proxy tuple for Telethon."""
+    try:
+        import socks  # PySocks
+    except ImportError as exc:
+        raise ValueError(
+            "Для SOCKS5/HTTP прокси нужен пакет PySocks. Установите: pip install PySocks"
+        ) from exc
+
+    proxy_type = settings.effective_proxy_type()
+    host = (settings.proxy_host or "").strip()
+    port = int(settings.proxy_port or 0)
+    if not host or port <= 0:
+        raise ValueError(f"Для {proxy_type.upper()} укажите host и port.")
+
+    sock_type = socks.SOCKS5 if proxy_type == "socks5" else socks.HTTP
+    username = (settings.proxy_username or "").strip() or None
+    password = (settings.proxy_password or "").strip() or None
+    # (type, host, port, rdns, username, password)
+    return (sock_type, host, port, True, username, password)
+
+
+def create_telegram_client(
+    settings: Settings,
+    *,
+    session: Any = None,
+) -> TelegramClient:
+    """
+    Create a Telethon client with optional MTProxy / SOCKS5 / HTTP proxy.
+
+    session: optional override (e.g. MemorySession for connectivity probes)
+             to avoid locking the on-disk Telethon session file.
+    """
+    session_obj: Union[str, Any] = session if session is not None else settings.session_name
+    proxy_kind = settings.effective_proxy_type()
+
+    if proxy_kind == "none":
         return TelegramClient(
-            settings.session_name,
+            session_obj,
             settings.api_id,
             settings.api_hash,
-            connection=connection.ConnectionTcpMTProxyRandomizedIntermediate,
-            proxy=(host, port, secret),
+            **_COMMON_CLIENT_KW,
         )
 
-    return TelegramClient(settings.session_name, settings.api_id, settings.api_hash)
+    if proxy_kind == "mtproxy":
+        endpoint = parse_mtproxy_endpoint(settings.mtproxy_link)
+        conn_cls = connection.ConnectionTcpMTProxyRandomizedIntermediate
+        secret = endpoint.secret
+
+        if endpoint.kind == "ee":
+            try:
+                from TelethonFakeTLS import ConnectionTcpMTProxyFakeTLS
+            except ImportError as exc:
+                raise ValueError(
+                    "MTProxy secret is Fake-TLS (ee-...), but package TelethonFakeTLS is not installed. "
+                    "Install it or use a classic dd/plain MTProxy secret."
+                ) from exc
+            conn_cls = ConnectionTcpMTProxyFakeTLS
+
+        return TelegramClient(
+            session_obj,
+            settings.api_id,
+            settings.api_hash,
+            connection=conn_cls,
+            proxy=(endpoint.host, endpoint.port, secret),
+            **_COMMON_CLIENT_KW,
+        )
+
+    if proxy_kind in {"socks5", "http"}:
+        return TelegramClient(
+            session_obj,
+            settings.api_id,
+            settings.api_hash,
+            proxy=_build_socks_or_http_proxy(settings),
+            **_COMMON_CLIENT_KW,
+        )
+
+    raise ValueError(f"Unknown proxy type: {proxy_kind}")
 
 
 async def resolve_channel_entity(client: TelegramClient, channel_ref: str):
@@ -107,3 +189,8 @@ def message_channel_id_variants(message: Message) -> Set[int]:
 def entity_channel_id_variants(entity) -> Set[int]:
     marked = int(utils.get_peer_id(entity))
     return peer_id_variants_from_marked(marked)
+
+
+def format_telegram_connection_error(exc: BaseException) -> str:
+    """Public helper for UI layers."""
+    return describe_mtproxy_error(exc)

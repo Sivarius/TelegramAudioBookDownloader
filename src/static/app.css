@@ -562,8 +562,6 @@ th {
   border-radius: 12px;
   background: rgba(9, 18, 29, 0.58);
   padding: 10px;
-  max-height: 240px;
-  overflow: auto;
   display: none;
 }
 
@@ -575,11 +573,24 @@ th {
   display: block;
 }
 
+.debug-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-bottom: 8px;
+}
+
 .debug-log {
   margin: 0;
   white-space: pre-wrap;
   font-size: 12px;
   font-family: Consolas, monospace;
+  max-height: 240px;
+  overflow: auto;
+  padding: 6px 4px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.18);
 }
 
 .channel-item {

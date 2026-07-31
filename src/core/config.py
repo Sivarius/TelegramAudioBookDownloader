@@ -3,12 +3,21 @@ import os
 import re
 from pathlib import Path
 from typing import Optional
-from urllib.parse import parse_qs, urlparse
 
 from dotenv import load_dotenv
 
 from core.db import AppDatabase
-from core.models import Settings
+from core.models import PROXY_TYPES, Settings
+from core.mtproxy import parse_mtproxy_endpoint, parse_mtproxy_link
+
+# Re-export for backward compatibility (tests / external imports).
+__all__ = [
+    "setup_logging",
+    "load_settings",
+    "parse_mtproxy_link",
+    "parse_mtproxy_endpoint",
+    "sanitize_folder_name",
+]
 
 
 def setup_logging() -> None:
@@ -35,37 +44,6 @@ def _require_non_empty(name: str, value: str) -> str:
 
 def _to_bool(value: str) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
-
-
-def parse_mtproxy_link(proxy_link: str) -> tuple[str, int, str]:
-    raw = proxy_link.strip()
-    if not raw:
-        raise ValueError("MTPROXY_LINK is empty.")
-
-    query = raw
-    if "://" in raw:
-        parsed = urlparse(raw)
-        query = parsed.query or raw
-
-    params = parse_qs(query.lstrip("?"), keep_blank_values=True)
-    server = (params.get("server", [""])[0] or "").strip()
-    port_raw = (params.get("port", [""])[0] or "").strip()
-    secret = (params.get("secret", [""])[0] or "").strip()
-
-    if not server or not port_raw or not secret:
-        raise ValueError(
-            "Invalid MTPROXY_LINK. Expected format: server=HOST&port=PORT&secret=SECRET"
-        )
-
-    try:
-        port = int(port_raw)
-    except ValueError as exc:
-        raise ValueError("Invalid MTProxy port in MTPROXY_LINK.") from exc
-
-    if port <= 0 or port > 65535:
-        raise ValueError("Invalid MTProxy port range in MTPROXY_LINK.")
-
-    return server, port, secret
 
 
 def sanitize_folder_name(name: str) -> str:
@@ -113,11 +91,33 @@ def load_settings(db: AppDatabase) -> Settings:
     if download_concurrency < 1:
         raise ValueError("DOWNLOAD_CONCURRENCY must be >= 1")
 
-    use_mtproxy = _to_bool(_env_or_db("USE_MTPROXY", db) or "0")
     mtproxy_link = _env_or_db("MTPROXY_LINK", db)
+    proxy_type_raw = (_env_or_db("PROXY_TYPE", db) or "").strip().lower()
+    use_mtproxy_flag = _to_bool(_env_or_db("USE_MTPROXY", db) or "0")
+    if proxy_type_raw in PROXY_TYPES:
+        proxy_type = proxy_type_raw
+    elif use_mtproxy_flag:
+        proxy_type = "mtproxy"
+    else:
+        proxy_type = "none"
+    use_mtproxy = proxy_type == "mtproxy"
 
-    if use_mtproxy and not mtproxy_link:
-        raise ValueError("USE_MTPROXY is enabled but MTPROXY_LINK is empty.")
+    proxy_host = _env_or_db("PROXY_HOST", db)
+    proxy_port_raw = _env_or_db("PROXY_PORT", db) or ("1080" if proxy_type == "socks5" else "8080")
+    proxy_username = _env_or_db("PROXY_USERNAME", db)
+    proxy_password = _env_or_db("PROXY_PASSWORD", db)
+    try:
+        proxy_port = int(proxy_port_raw) if proxy_port_raw else 0
+    except ValueError as exc:
+        raise ValueError("PROXY_PORT must be an integer") from exc
+
+    if proxy_type == "mtproxy":
+        if not mtproxy_link:
+            raise ValueError("PROXY_TYPE=mtproxy / USE_MTPROXY enabled but MTPROXY_LINK is empty.")
+        parse_mtproxy_endpoint(mtproxy_link)
+    elif proxy_type in {"socks5", "http"}:
+        if not proxy_host or proxy_port <= 0:
+            raise ValueError(f"PROXY_TYPE={proxy_type} requires PROXY_HOST and PROXY_PORT.")
 
     use_sftp = _to_bool(_env_or_db("USE_SFTP", db) or "0")
     sftp_host = _env_or_db("SFTP_HOST", db)
@@ -186,6 +186,11 @@ def load_settings(db: AppDatabase) -> Settings:
         download_concurrency=download_concurrency,
         use_mtproxy=use_mtproxy,
         mtproxy_link=mtproxy_link,
+        proxy_type=proxy_type,
+        proxy_host=proxy_host,
+        proxy_port=proxy_port,
+        proxy_username=proxy_username,
+        proxy_password=proxy_password,
         use_sftp=use_sftp,
         sftp_host=sftp_host,
         sftp_port=sftp_port,

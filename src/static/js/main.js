@@ -121,11 +121,12 @@ function bindRevealToggle(toggleId, selector) {
   apply();
 }
 
-function toggleMtproxyField() {
-  const useProxy = byId('use_mtproxy')?.checked;
-  const group = byId('mtproxy-group');
-  if (!group) return;
-  group.classList.toggle('hidden', !useProxy);
+function toggleProxyFields() {
+  const type = (byId('proxy_type')?.value || 'none').toLowerCase();
+  const mtGroup = byId('mtproxy-group');
+  const netGroup = byId('netproxy-group');
+  if (mtGroup) mtGroup.classList.toggle('hidden', type !== 'mtproxy');
+  if (netGroup) netGroup.classList.toggle('hidden', type !== 'socks5' && type !== 'http');
 }
 
 async function loadChannelMenu(refresh = false) {
@@ -262,7 +263,19 @@ async function refreshDebugLogs() {
     if (!response.ok) return;
 
     const data = await response.json();
-    pre.textContent = (data.lines || []).join('\n') || 'No logs yet.';
+    const nextText = (data.lines || []).join('\n') || 'No logs yet.';
+    const autoScroll = byId('debug-autoscroll') ? !!byId('debug-autoscroll').checked : true;
+    const prevScrollTop = pre.scrollTop;
+
+    pre.textContent = nextText;
+
+    if (autoScroll) {
+      pre.scrollTop = pre.scrollHeight;
+    } else {
+      // Keep reading position when autoscroll is off
+      const maxScroll = Math.max(0, pre.scrollHeight - pre.clientHeight);
+      pre.scrollTop = Math.min(prevScrollTop, maxScroll);
+    }
   } catch {
     // ignore debug polling errors
   }
@@ -491,8 +504,18 @@ function init() {
   bindRevealToggle('show-sftp-settings', '.sftp-secret');
   bindRevealToggle('show-ftps-settings', '.ftps-secret');
 
-  byId('use_mtproxy')?.addEventListener('change', toggleMtproxyField);
-  toggleMtproxyField();
+  byId('proxy_type')?.addEventListener('change', toggleProxyFields);
+  toggleProxyFields();
+
+  const autoscrollToggle = byId('debug-autoscroll');
+  if (autoscrollToggle) {
+    const saved = localStorage.getItem('debugAutoscroll');
+    if (saved === '0') autoscrollToggle.checked = false;
+    if (saved === '1') autoscrollToggle.checked = true;
+    autoscrollToggle.addEventListener('change', () => {
+      localStorage.setItem('debugAutoscroll', autoscrollToggle.checked ? '1' : '0');
+    });
+  }
 
   const useSftp = byId('use_sftp');
   const useFtps = byId('use_ftps');

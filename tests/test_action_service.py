@@ -54,6 +54,7 @@ class TestValidateStack:
 
     async def test_proxy_fail(self, empty_settings):
         empty_settings.use_mtproxy = True
+        empty_settings.uses_any_proxy = lambda: True
         deps = {
             "validate_proxy": AsyncMock(return_value=(False, "bad proxy")),
             "validate_sftp": AsyncMock(),

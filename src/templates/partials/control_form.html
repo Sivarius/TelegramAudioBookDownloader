@@ -94,7 +94,6 @@
             <input id="show-telegram-settings" type="checkbox">
             <label for="show-telegram-settings">Показать/скрыть чувствительные поля</label>
           </div>
-          <label class="check-row"><input id="use_mtproxy" type="checkbox" name="use_mtproxy" {% if form.use_mtproxy %}checked{% endif %}> <span>Использовать mtproxy</span></label>
           <div class="grid">
             <div>
               <div class="label-row">
@@ -133,17 +132,60 @@
               </div>
               <input class="tg-secret" type="password" name="password" value="{{ form.password }}" placeholder="Пароль 2FA">
             </div>
-            <div id="mtproxy-group" class="full {% if not form.use_mtproxy %}hidden{% endif %}">
+            <div>
+              <div class="label-row">
+                <label>Тип прокси</label>
+                <span class="help" tabindex="0" data-tip="none — без прокси; mtproxy — Telegram MTProxy; socks5 / http — обычный сетевой прокси.">?</span>
+              </div>
+              {% set ptype = form.proxy_type if form.proxy_type else ('mtproxy' if form.use_mtproxy else 'none') %}
+              <select id="proxy_type" name="proxy_type">
+                <option value="none" {% if ptype == 'none' %}selected{% endif %}>Нет</option>
+                <option value="mtproxy" {% if ptype == 'mtproxy' %}selected{% endif %}>MTProxy</option>
+                <option value="socks5" {% if ptype == 'socks5' %}selected{% endif %}>SOCKS5</option>
+                <option value="http" {% if ptype == 'http' %}selected{% endif %}>HTTP</option>
+              </select>
+            </div>
+            <div id="mtproxy-group" class="full {% if ptype != 'mtproxy' %}hidden{% endif %}">
               <div class="label-row">
                 <label>Ссылка/строка MTProxy</label>
-                <span class="help" tabindex="0" data-tip="Например: server=host&port=443&secret=...">?</span>
+                <span class="help" tabindex="0" data-tip="Например: server=host&port=443&secret=... или https://t.me/proxy?...">?</span>
               </div>
               <input class="tg-secret" type="password" name="mtproxy_link" value="{{ form.mtproxy_link }}" placeholder="server=example.com&port=443&secret=...">
+            </div>
+            <div id="netproxy-group" class="full {% if ptype not in ['socks5', 'http'] %}hidden{% endif %}">
+              <div class="grid">
+                <div>
+                  <div class="label-row">
+                    <label>PROXY_HOST</label>
+                    <span class="help" tabindex="0" data-tip="Хост SOCKS5/HTTP прокси.">?</span>
+                  </div>
+                  <input class="tg-secret" type="password" name="proxy_host" value="{{ form.proxy_host }}" placeholder="127.0.0.1">
+                </div>
+                <div>
+                  <div class="label-row">
+                    <label>PROXY_PORT</label>
+                    <span class="help" tabindex="0" data-tip="Порт прокси (часто 1080 для SOCKS5, 8080/3128 для HTTP).">?</span>
+                  </div>
+                  <input name="proxy_port" value="{{ form.proxy_port }}" placeholder="1080">
+                </div>
+                <div>
+                  <div class="label-row">
+                    <label>PROXY_USERNAME (опц.)</label>
+                  </div>
+                  <input class="tg-secret" type="password" name="proxy_username" value="{{ form.proxy_username }}" placeholder="user">
+                </div>
+                <div>
+                  <div class="label-row">
+                    <label>PROXY_PASSWORD (опц.)</label>
+                  </div>
+                  <input class="tg-secret" type="password" name="proxy_password" value="{{ form.proxy_password }}" placeholder="password">
+                </div>
+              </div>
             </div>
             <div>
               <div class="label-row">
                 <label>SESSION_NAME</label>
-                <span class="help" tabindex="0" data-tip="Имя файла сессии Telethon.">?</span>
+                <span class="help" tabindex="0" data-tip="Имя файла сессии Telethon. В Docker: /app/data/user_session">?</span>
               </div>
               <input class="tg-secret" type="password" name="session_name" value="{{ form.session_name }}">
             </div>

@@ -66,6 +66,31 @@ class TestAppDatabaseInit:
             row = db._conn.execute("PRAGMA journal_mode").fetchone()
         assert row[0].upper() == "WAL"
 
+    def test_busy_timeout_raised(self, tmp_path: Path):
+        db_path = tmp_path / "test.db"
+        with AppDatabase(db_path) as db:
+            row = db._conn.execute("PRAGMA busy_timeout").fetchone()
+        assert int(row[0]) >= 30000
+
+    def test_store_settings_single_transaction(self, tmp_path: Path):
+        db_path = tmp_path / "test.db"
+        settings = _make_settings(tmp_path)
+        settings = Settings(
+            **{
+                **settings.__dict__,
+                "proxy_type": "socks5",
+                "proxy_host": "h",
+                "proxy_port": 1080,
+                "proxy_username": "u",
+                "proxy_password": "p",
+            }
+        )
+        with AppDatabase(db_path) as db:
+            db.store_settings(settings)
+            assert db.get_setting("PROXY_TYPE") == "socks5"
+            assert db.get_setting("PROXY_HOST") == "h"
+            assert db.get_setting("USE_MTPROXY") == "0"
+
 
 class TestSettingsCRUD:
     def test_get_missing_returns_none(self, tmp_path: Path):

@@ -199,13 +199,46 @@ class TestBuildSettings:
             "channel_id": "ch",
             "startup_scan_limit": "200",
             "download_concurrency": "3",
-            "startup_scan_limit": "200",
-            "download_concurrency": "3",
+            "proxy_type": "mtproxy",
             "use_mtproxy": True,
             "mtproxy_link": "",
         }
         with pytest.raises(ValueError, match="MTProxy"):
             _build_settings(form)
+
+    def test_socks5_missing_host(self) -> None:
+        form = {
+            "api_id": "1",
+            "api_hash": "abc",
+            "phone": "+7999",
+            "channel_id": "ch",
+            "startup_scan_limit": "200",
+            "download_concurrency": "3",
+            "proxy_type": "socks5",
+            "proxy_host": "",
+            "proxy_port": "1080",
+        }
+        with pytest.raises(ValueError, match="SOCKS5"):
+            _build_settings(form)
+
+    def test_socks5_ok(self) -> None:
+        form = {
+            "api_id": "1",
+            "api_hash": "abc",
+            "phone": "+7999",
+            "channel_id": "ch",
+            "startup_scan_limit": "200",
+            "download_concurrency": "3",
+            "proxy_type": "socks5",
+            "proxy_host": "1.2.3.4",
+            "proxy_port": "1080",
+            "proxy_username": "u",
+            "proxy_password": "p",
+        }
+        settings = _build_settings(form)
+        assert settings.proxy_type == "socks5"
+        assert settings.proxy_host == "1.2.3.4"
+        assert settings.use_mtproxy is False
 
     def test_sftp_missing_credentials(self) -> None:
         form = {
@@ -385,7 +418,13 @@ class TestValidateProxy:
         client.disconnect = AsyncMock()
         client.is_connected.return_value = True
         _ctc.return_value = client
-        settings = MagicMock(use_mtproxy=True)
+        settings = MagicMock(
+            use_mtproxy=True,
+            mtproxy_link="server=proxy.example&port=443&secret=0123456789abcdef0123456789abcdef",
+            session_name="sess",
+            api_id=1,
+            api_hash="h",
+        )
         ok, msg = await _validate_proxy(settings)
         assert ok is True
         assert "установлено" in msg.lower()
@@ -397,7 +436,13 @@ class TestValidateProxy:
         client.disconnect = AsyncMock()
         client.is_connected.return_value = False
         _ctc.return_value = client
-        settings = MagicMock(use_mtproxy=True)
+        settings = MagicMock(
+            use_mtproxy=True,
+            mtproxy_link="server=proxy.example&port=443&secret=0123456789abcdef0123456789abcdef",
+            session_name="sess",
+            api_id=1,
+            api_hash="h",
+        )
         ok, msg = await _validate_proxy(settings)
         assert ok is False
 
@@ -411,10 +456,17 @@ class TestValidateProxy:
         client.connect = _raise
         client.disconnect = AsyncMock()
         _ctc.return_value = client
-        settings = MagicMock(use_mtproxy=True)
+        settings = MagicMock(
+            use_mtproxy=True,
+            mtproxy_link="server=proxy.example&port=443&secret=0123456789abcdef0123456789abcdef",
+            session_name="sess",
+            api_id=1,
+            api_hash="h",
+        )
         ok, msg = await _validate_proxy(settings)
         assert ok is False
-        assert "ошибка" in msg.lower()
+        assert "mtproxy" in msg.lower()
+        assert "timeout" in msg.lower()
 
 
 class TestValidateSftp:

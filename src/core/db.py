@@ -1,4 +1,6 @@
+import functools
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Optional
@@ -6,25 +8,51 @@ from typing import Optional
 from core.models import Settings
 
 # Maximum number of retries when SQLite reports "database is locked"
-_LOCKED_RETRY_MAX = 5
+_LOCKED_RETRY_MAX = 12
 _LOCKED_RETRY_BACKOFF = 0.05  # seconds, increases exponentially
+_BUSY_TIMEOUT_MS = 30000
+
+# Process-wide write serialization per DB path (multiple AppDatabase instances).
+_PATH_LOCKS: dict[str, threading.RLock] = {}
+_PATH_LOCKS_GUARD = threading.Lock()
+
+
+def _path_write_lock(db_path: Path) -> threading.RLock:
+    key = str(Path(db_path).resolve())
+    with _PATH_LOCKS_GUARD:
+        lock = _PATH_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _PATH_LOCKS[key] = lock
+        return lock
+
+
+def _is_locked_error(exc: BaseException) -> bool:
+    msg = str(exc).lower()
+    return "database is locked" in msg or "database is busy" in msg
 
 
 def _locked_retry(fn):
-    """Decorator: retry methods that may hit 'database is locked'."""
-    import functools
+    """Decorator: serialize writes + retry on 'database is locked'."""
 
     @functools.wraps(fn)
     def wrapper(self, *args, **kwargs):
+        last_exc: Optional[BaseException] = None
         for attempt in range(_LOCKED_RETRY_MAX):
             try:
-                return fn(self, *args, **kwargs)
+                with self._write_lock:
+                    return fn(self, *args, **kwargs)
             except sqlite3.OperationalError as exc:
-                if "database is locked" in str(exc) and attempt < _LOCKED_RETRY_MAX - 1:
-                    backoff = _LOCKED_RETRY_BACKOFF * (2 ** attempt)
+                last_exc = exc
+                if _is_locked_error(exc) and attempt < _LOCKED_RETRY_MAX - 1:
+                    backoff = _LOCKED_RETRY_BACKOFF * (2 ** min(attempt, 6))
                     time.sleep(backoff)
                     continue
                 raise
+        if last_exc:
+            raise last_exc
+        raise RuntimeError("database locked retry exhausted")
+
     return wrapper
 
 
@@ -36,13 +64,23 @@ class AppDatabase:
         if db_path.exists() and db_path.is_dir():
             db_path = db_path / "bot_data.sqlite3"
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(db_path, timeout=5.0, check_same_thread=False)
+        self._db_path = db_path
+        self._write_lock = _path_write_lock(db_path)
+        self._conn = sqlite3.connect(
+            db_path,
+            timeout=float(_BUSY_TIMEOUT_MS) / 1000.0,
+            check_same_thread=False,
+        )
         # Enable WAL mode: allows concurrent readers + single writer without blocking
         self._conn.execute("PRAGMA journal_mode=WAL")
-        # Busy timeout: SQLite waits up to 5s before returning 'database is locked'
-        self._conn.execute("PRAGMA busy_timeout=5000")
+        # Busy timeout: SQLite waits before returning 'database is locked'
+        self._conn.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
+        # Faster durable writes under WAL (still safe for crash recovery)
+        self._conn.execute("PRAGMA synchronous=NORMAL")
         # Optimize WAL checkpoints
         self._conn.execute("PRAGMA wal_autocheckpoint=1000")
+        # Reduce lock duration for writers
+        self._conn.execute("PRAGMA temp_store=MEMORY")
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS downloads (
@@ -151,8 +189,8 @@ class AppDatabase:
         row = cur.fetchone()
         return row[0] if row else None
 
-    @_locked_retry
-    def set_setting(self, key: str, value: Optional[str]) -> None:
+    def _upsert_setting(self, key: str, value: Optional[str]) -> None:
+        """Write one setting without commit (caller owns the transaction)."""
         self._conn.execute(
             """
             INSERT INTO app_settings(key, value, updated_at)
@@ -163,46 +201,56 @@ class AppDatabase:
             """,
             (key, value if value is not None else ""),
         )
+
+    @_locked_retry
+    def set_setting(self, key: str, value: Optional[str]) -> None:
+        self._upsert_setting(key, value)
         self._conn.commit()
 
     @_locked_retry
     def store_settings(self, settings: Settings) -> None:
-        self.set_setting("API_ID", str(settings.api_id))
-        self.set_setting("API_HASH", settings.api_hash)
-        self.set_setting("PHONE", settings.phone)
-        self.set_setting("CHANNEL_ID", settings.channel)
-        self.set_setting("DOWNLOAD_DIR", str(settings.download_dir))
-        self.set_setting("SESSION_NAME", settings.session_name)
-        self.set_setting("STARTUP_SCAN_LIMIT", str(settings.startup_scan_limit))
-        self.set_setting("DOWNLOAD_CONCURRENCY", str(settings.download_concurrency))
-        self.set_setting("USE_MTPROXY", "1" if settings.use_mtproxy else "0")
-        self.set_setting("MTPROXY_LINK", settings.mtproxy_link)
-        self.set_setting("USE_SFTP", "1" if settings.use_sftp else "0")
-        self.set_setting("SFTP_HOST", settings.sftp_host)
-        self.set_setting("SFTP_PORT", str(settings.sftp_port))
-        self.set_setting("SFTP_USERNAME", settings.sftp_username)
-        self.set_setting("SFTP_PASSWORD", settings.sftp_password)
-        self.set_setting("SFTP_REMOTE_DIR", settings.sftp_remote_dir)
-        self.set_setting(
-            "CLEANUP_LOCAL_AFTER_SFTP",
-            "1" if settings.cleanup_local_after_sftp else "0",
-        )
-        self.set_setting("USE_FTPS", "1" if settings.use_ftps else "0")
-        self.set_setting("FTPS_HOST", settings.ftps_host)
-        self.set_setting("FTPS_PORT", str(settings.ftps_port))
-        self.set_setting("FTPS_USERNAME", settings.ftps_username)
-        self.set_setting("FTPS_PASSWORD", settings.ftps_password)
-        self.set_setting("FTPS_REMOTE_DIR", settings.ftps_remote_dir)
-        self.set_setting("FTPS_ENCODING", settings.ftps_encoding)
-        self.set_setting("FTPS_VERIFY_TLS", "1" if settings.ftps_verify_tls else "0")
-        self.set_setting("FTPS_PASSIVE_MODE", "1" if settings.ftps_passive_mode else "0")
-        self.set_setting("FTPS_SECURITY_MODE", settings.ftps_security_mode)
-        self.set_setting("FTPS_UPLOAD_CONCURRENCY", str(settings.ftps_upload_concurrency))
-        self.set_setting("FTPS_VERIFY_HASH", "1" if settings.ftps_verify_hash else "0")
-        self.set_setting(
-            "CLEANUP_LOCAL_AFTER_FTPS",
-            "1" if settings.cleanup_local_after_ftps else "0",
-        )
+        # Single transaction instead of N commits (reduces lock windows).
+        proxy_type = settings.effective_proxy_type()
+        pairs = [
+            ("API_ID", str(settings.api_id)),
+            ("API_HASH", settings.api_hash),
+            ("PHONE", settings.phone),
+            ("CHANNEL_ID", settings.channel),
+            ("DOWNLOAD_DIR", str(settings.download_dir)),
+            ("SESSION_NAME", settings.session_name),
+            ("STARTUP_SCAN_LIMIT", str(settings.startup_scan_limit)),
+            ("DOWNLOAD_CONCURRENCY", str(settings.download_concurrency)),
+            ("USE_MTPROXY", "1" if proxy_type == "mtproxy" else "0"),
+            ("MTPROXY_LINK", settings.mtproxy_link),
+            ("PROXY_TYPE", proxy_type),
+            ("PROXY_HOST", settings.proxy_host or ""),
+            ("PROXY_PORT", str(int(settings.proxy_port or 0))),
+            ("PROXY_USERNAME", settings.proxy_username or ""),
+            ("PROXY_PASSWORD", settings.proxy_password or ""),
+            ("USE_SFTP", "1" if settings.use_sftp else "0"),
+            ("SFTP_HOST", settings.sftp_host),
+            ("SFTP_PORT", str(settings.sftp_port)),
+            ("SFTP_USERNAME", settings.sftp_username),
+            ("SFTP_PASSWORD", settings.sftp_password),
+            ("SFTP_REMOTE_DIR", settings.sftp_remote_dir),
+            ("CLEANUP_LOCAL_AFTER_SFTP", "1" if settings.cleanup_local_after_sftp else "0"),
+            ("USE_FTPS", "1" if settings.use_ftps else "0"),
+            ("FTPS_HOST", settings.ftps_host),
+            ("FTPS_PORT", str(settings.ftps_port)),
+            ("FTPS_USERNAME", settings.ftps_username),
+            ("FTPS_PASSWORD", settings.ftps_password),
+            ("FTPS_REMOTE_DIR", settings.ftps_remote_dir),
+            ("FTPS_ENCODING", settings.ftps_encoding),
+            ("FTPS_VERIFY_TLS", "1" if settings.ftps_verify_tls else "0"),
+            ("FTPS_PASSIVE_MODE", "1" if settings.ftps_passive_mode else "0"),
+            ("FTPS_SECURITY_MODE", settings.ftps_security_mode),
+            ("FTPS_UPLOAD_CONCURRENCY", str(settings.ftps_upload_concurrency)),
+            ("FTPS_VERIFY_HASH", "1" if settings.ftps_verify_hash else "0"),
+            ("CLEANUP_LOCAL_AFTER_FTPS", "1" if settings.cleanup_local_after_ftps else "0"),
+        ]
+        for key, value in pairs:
+            self._upsert_setting(key, value)
+        self._conn.commit()
 
     def already_downloaded(self, channel_id: int, message_id: int) -> bool:
         cur = self._conn.execute(
@@ -472,6 +520,12 @@ class AppDatabase:
         self.close()
 
     def close(self) -> None:
+        try:
+            # Best-effort checkpoint so WAL data lands in the main file
+            # before container stop / image upgrade.
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except Exception:
+            pass
         self._conn.close()
 
     def __call__(self, db_path: Path) -> "AppDatabase":
