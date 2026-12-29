@@ -4,6 +4,7 @@
 //! applied on connect — plus a per-test schema harness behind the `test-support` feature.
 
 pub mod db;
+pub mod downloads_repo;
 pub mod models;
 pub mod settings_repo;
 
