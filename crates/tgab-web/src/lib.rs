@@ -25,6 +25,7 @@
 //! Poll and password respond `409 Conflict` when no QR flow has been started
 //! (`{"error":"..."}`); upstream Telegram failures respond `502 Bad Gateway`.
 
+pub mod actions;
 pub mod assets;
 pub mod channels_routes;
 pub mod checks;
@@ -45,6 +46,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tgab_app::state::{AppState, QrFlowError, QrRpcFactory};
+use tgab_app::stop::StopControls;
 use tgab_config::Settings;
 use tgab_store::Db;
 use tgab_telegram::gateway::{QrPoll, TelegramGateway};
@@ -92,12 +94,16 @@ pub struct AppDeps {
     /// `/suggest_new_range` gateway fallback. When absent the live routes
     /// respond HTTP 500.
     pub telegram_gateway: Option<Arc<dyn TelegramGateway>>,
+    /// Supervisor of the download/upload workers and the auto-check scheduler,
+    /// shared by the action endpoints (`POST /stop_server`, `POST /stop_download`).
+    pub stop_controls: Arc<StopControls>,
 }
 
 impl AppDeps {
     /// Creates dependencies from shared state and resolved settings.
     pub fn new(state: Arc<AppState>, config: Settings) -> Self {
         let debug = debug::DebugController::new(debug::default_debug_log_path(&config));
+        let stop_controls = Arc::new(StopControls::new(Arc::clone(&state)));
         Self {
             state,
             config,
@@ -111,6 +117,7 @@ impl AppDeps {
             update_running: Arc::new(AtomicBool::new(false)),
             db: None,
             telegram_gateway: None,
+            stop_controls,
         }
     }
 
@@ -166,6 +173,12 @@ impl AppDeps {
         self.telegram_gateway = Some(gateway);
         self
     }
+
+    /// Replaces the stop controls supervising the workers and scheduler.
+    pub fn with_stop_controls(mut self, stop_controls: Arc<StopControls>) -> Self {
+        self.stop_controls = stop_controls;
+        self
+    }
 }
 
 /// Builds the application router with every registered route.
@@ -215,6 +228,9 @@ pub fn router(deps: AppDeps) -> Router {
         .route("/api/v1/events", get(events::events_handler))
         .route("/api/v1/update", get(update::update_status_handler))
         .route("/api/v1/update/apply", post(update::update_apply_handler))
+        .route("/authorize", post(actions::authorize_handler))
+        .route("/stop_server", post(actions::stop_server_handler))
+        .route("/stop_download", post(actions::stop_download_handler))
         .with_state(deps)
 }
 
