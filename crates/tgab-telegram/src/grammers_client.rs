@@ -10,6 +10,8 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use grammers_client::client::{DownloadIter, PasswordToken};
+use grammers_client::media::Media;
+use grammers_client::message::Message;
 use grammers_client::sender::{ConnectionParams, SenderPoolFatHandle};
 use grammers_client::session::Session;
 use grammers_client::session::types::{PeerId, PeerKind, PeerRef};
@@ -17,6 +19,8 @@ use grammers_client::tl;
 use grammers_client::{Client, InvocationError, SenderPool, SignInError};
 use tgab_config::ProxyConfig;
 
+use crate::audio_filter::{AudioFilterInput, is_audio_message};
+use crate::channel_ref::{ChannelRef, parse_channel_ref};
 use crate::download::{self, ChunkSource};
 use crate::gateway::{AudioMessage, LoginToken as GatewayLoginToken, QrPoll, TelegramGateway};
 use crate::login::{AuthorizedUser, LoginFlow, LoginToken, QrRpc};
@@ -339,6 +343,47 @@ impl GrammersGateway {
         }
         Ok(peer_id.to_ambient_ref())
     }
+
+    /// Resolve a user-supplied channel reference to a peer ref plus its marked
+    /// channel id.
+    async fn resolve_channel_peer(&self, channel_ref: &str) -> Result<(PeerRef, i64)> {
+        match parse_channel_ref(channel_ref)? {
+            ChannelRef::Id(channel_id) => {
+                let peer = self.channel_peer_ref(channel_id).await?;
+                Ok((peer, channel_id))
+            }
+            ChannelRef::Username(username) => {
+                let resolved = self
+                    .client
+                    .resolve_username(&username)
+                    .await?
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "Cannot resolve channel '{channel_ref}'. Try @username or ensure this chat is present in account dialogs."
+                        )
+                    })?;
+                let peer_id = resolved.id();
+                if peer_id.kind() != PeerKind::Channel {
+                    bail!("Telegram peer '{channel_ref}' is not a channel");
+                }
+                let channel_id = peer_id.bot_api_dialog_id().ok_or_else(|| {
+                    anyhow::anyhow!("Telegram channel '{channel_ref}' has no dialog id")
+                })?;
+                let peer_ref = match resolved
+                    .to_ref()
+                    .await
+                    .map_err(|err| anyhow::anyhow!("resolve channel peer: {err}"))?
+                {
+                    Some(peer_ref) => peer_ref,
+                    None => peer_id.to_ambient_ref(),
+                };
+                Ok((peer_ref, channel_id))
+            }
+            ChannelRef::InviteHash(_) => {
+                bail!("channel invite links are not supported for audio listing")
+            }
+        }
+    }
 }
 
 #[async_trait]
@@ -380,11 +425,29 @@ impl TelegramGateway for GrammersGateway {
 
     async fn list_audio(
         &self,
-        _channel_ref: &str,
-        _after_id: i32,
-        _limit: usize,
+        channel_ref: &str,
+        after_id: i32,
+        limit: usize,
     ) -> Result<Vec<AudioMessage>> {
-        bail!("GrammersGateway::list_audio is not implemented yet (T4.8)")
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let (peer, channel_id) = self.resolve_channel_peer(channel_ref).await?;
+        let mut iter = self
+            .client
+            .iter_messages(peer)
+            .reverse(true)
+            .offset_id(after_id);
+        let mut audio = Vec::new();
+        while let Some(message) = iter.next().await? {
+            if let Some(item) = audio_message_from(&message, channel_id) {
+                audio.push(item);
+                if audio.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(audio)
     }
 
     async fn download(
@@ -445,6 +508,47 @@ impl ChunkSource for GrammersChunkSource {
     async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>> {
         Ok(self.iter.next().await?)
     }
+}
+
+/// Translate a grammers message into an [`AudioMessage`] when it carries an
+/// audio document accepted by the legacy predicate.
+fn audio_message_from(message: &Message, channel_id: i64) -> Option<AudioMessage> {
+    let document = match message.media()? {
+        Media::Document(document) => document,
+        _ => return None,
+    };
+
+    let has_audio = match document.raw.document.as_ref() {
+        Some(tl::enums::Document::Document(raw)) => raw
+            .attributes
+            .iter()
+            .any(|attr| matches!(attr, tl::enums::DocumentAttribute::Audio(_))),
+        _ => false,
+    };
+    let file_name = document
+        .name()
+        .or_else(|| document.audio_title())
+        .unwrap_or_default()
+        .to_string();
+    let mime = document.mime_type().map(str::to_owned);
+    let filter_input = AudioFilterInput {
+        has_audio,
+        document_mime: mime.as_deref(),
+        file_name: Some(file_name.as_str()),
+    };
+    if !is_audio_message(&filter_input) {
+        return None;
+    }
+
+    let date = chrono::DateTime::from_timestamp(message.date().as_second(), 0)?;
+    Some(AudioMessage {
+        channel_id,
+        message_id: message.id(),
+        file_name,
+        size: document.size().unwrap_or(0) as u64,
+        mime,
+        date,
+    })
 }
 
 /// Connection-level failures that the legacy client retried.

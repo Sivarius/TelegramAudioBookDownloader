@@ -4420,6 +4420,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tgab-config",
+ "tgab-store",
  "thiserror 2.0.27",
  "tokio",
 ]
