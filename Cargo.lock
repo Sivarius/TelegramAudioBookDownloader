@@ -4467,6 +4467,7 @@ dependencies = [
  "tgab-config",
  "tgab-store",
  "tgab-telegram",
+ "tgab-upload",
  "tokio",
  "tower",
  "tracing",

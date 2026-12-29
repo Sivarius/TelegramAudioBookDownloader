@@ -26,6 +26,7 @@
 //! (`{"error":"..."}`); upstream Telegram failures respond `502 Bad Gateway`.
 
 pub mod assets;
+pub mod checks;
 pub mod debug;
 pub mod forms;
 pub mod templates;
@@ -58,6 +59,10 @@ pub struct AppDeps {
     /// (`GET /`, `POST /start`). When absent the form renders defaults and
     /// `POST /start` skips persistence.
     pub settings_store: Option<Arc<dyn forms::SettingsStore>>,
+    /// Upload-side checks backing `/check_sftp`, `/check_ftps` and
+    /// `/warmup_ftps_manifest`. When absent the production
+    /// [`checks::RealConnectionChecks`] implementation is used.
+    pub connection_checks: Option<Arc<dyn checks::ConnectionChecks>>,
 }
 
 impl AppDeps {
@@ -69,6 +74,7 @@ impl AppDeps {
             config,
             debug,
             settings_store: None,
+            connection_checks: None,
         }
     }
 
@@ -83,6 +89,13 @@ impl AppDeps {
     /// Production code passes `Arc::new(SettingsRepo::new(&db))`.
     pub fn with_settings_store(mut self, store: Arc<dyn forms::SettingsStore>) -> Self {
         self.settings_store = Some(store);
+        self
+    }
+
+    /// Installs the upload-side checks backing the connection endpoints
+    /// (`POST /check_sftp`, `/check_ftps`, `/warmup_ftps_manifest`).
+    pub fn with_connection_checks(mut self, checks: Arc<dyn checks::ConnectionChecks>) -> Self {
+        self.connection_checks = Some(checks);
         self
     }
 }
@@ -100,6 +113,12 @@ pub fn router(deps: AppDeps) -> Router {
         .route("/", get(forms::index_handler))
         .route("/start", post(forms::start_handler))
         .route("/status", get(status_handler))
+        .route("/check_sftp", post(checks::check_sftp_handler))
+        .route("/check_ftps", post(checks::check_ftps_handler))
+        .route(
+            "/warmup_ftps_manifest",
+            post(checks::warmup_ftps_manifest_handler),
+        )
         .route("/debug_logs", get(debug::debug_logs_handler))
         .route("/debug_mode", post(debug::debug_mode_handler))
         .route("/static/{*path}", get(assets::static_handler))

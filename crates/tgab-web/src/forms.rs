@@ -848,6 +848,51 @@ pub fn render_index(deps: &AppDeps, form: FormView, message: impl Into<String>) 
     }
 }
 
+/// Loads the saved form from the settings store, merges the submitted
+/// urlencoded body into it (legacy `_form_from_request`) and builds the
+/// validated [`Settings`] with `require_channel`.
+///
+/// Validation failures re-render the index page (HTTP 200 HTML) with the
+/// legacy error message; the caller returns the inner `Err` response as-is.
+pub(crate) async fn parse_submitted_settings(
+    deps: &AppDeps,
+    body: &str,
+    require_channel: bool,
+) -> Result<(FormView, Settings), Response> {
+    let values = match load_values(deps).await {
+        Ok(values) => values,
+        Err(message) => return Err(page_error(message)),
+    };
+    let form_data = parse_form_urlencoded(body);
+    let form = form_from_request(&values, &env_lookup, &form_data);
+    match build_settings(&form, require_channel) {
+        Ok(settings) => Ok((form, settings)),
+        Err(message) => {
+            let response = render_index(deps, form.clone(), message);
+            Err(response)
+        }
+    }
+}
+
+/// Persists the settings form rows (legacy `store_settings` -> the 35
+/// `app_settings` keys) when a settings store is installed.
+///
+/// An absent store is a no-op (tests). Store failures respond HTTP 500, the
+/// same as `POST /start`.
+pub(crate) async fn persist_settings(
+    deps: &AppDeps,
+    form: &FormView,
+    settings: &Settings,
+) -> Result<(), Response> {
+    if let Some(store) = &deps.settings_store {
+        let entries = settings_entries(form, settings);
+        if let Err(message) = store.save_all(&entries).await {
+            return Err(page_error(message));
+        }
+    }
+    Ok(())
+}
+
 async fn load_values(deps: &AppDeps) -> Result<BTreeMap<String, String>, String> {
     match &deps.settings_store {
         Some(store) => store.load_all().await,

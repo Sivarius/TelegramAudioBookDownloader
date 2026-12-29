@@ -15,6 +15,7 @@ tgab-app = { path = "../tgab-app" }
 tgab-config = { path = "../tgab-config" }
 tgab-store = { path = "../tgab-store" }
 tgab-telegram = { path = "../tgab-telegram" }
+tgab-upload = { path = "../tgab-upload" }
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["registry"] }
