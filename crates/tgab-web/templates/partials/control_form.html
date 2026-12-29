@@ -84,7 +84,8 @@
             <button class="btn secondary" formaction="/preview" type="submit">Обновить предпросмотр</button>
             <button class="btn secondary" formaction="/preview_ftps" type="submit">Предпросмотр FTPS</button>
             <button id="download-toggle-btn" class="btn" type="button">Начать скачивание</button>
-            <button id="upload-toggle-btn" class="btn secondary" type="button">Начать загрузку</button>
+            <button id="upload-toggle-btn" class="btn secondary" type="button" disabled title="Загрузка файлов выполняется автоматически: upload-воркер в v2 запущен постоянно.">Начать загрузку</button>
+            <span id="upload-auto-hint" class="sub">Загрузка файлов выполняется автоматически.</span>
             <button class="btn secondary" formaction="/stop_server" type="submit">Стоп сервер</button>
           </div>
         </div>

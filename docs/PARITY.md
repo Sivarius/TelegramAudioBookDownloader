@@ -53,7 +53,7 @@ Captured at T0.1 on branch `main` (2026-12-29), before any code was moved:
 | `GET /` | `crates/tgab-web/src/forms.rs` `index_handler` |
 | `GET /status` | `crates/tgab-web/src/lib.rs` `status_handler` |
 | `GET /debug_logs` | `crates/tgab-web/src/debug.rs` `debug_logs_handler` |
-| `GET /status_stream` | removed — legacy SSE stream replaced by `GET /api/v1/events` (`events::events_handler`); the parity `main.js` still opens `/status_stream` (tracked follow-up) |
+| `GET /status_stream` | removed — legacy SSE stream replaced by `GET /api/v1/events` (`events::events_handler`); the parity `main.js` now subscribes to its named `state` events |
 | `POST /debug_mode` | `crates/tgab-web/src/debug.rs` `debug_mode_handler` |
 | `POST /preview` | `crates/tgab-web/src/preview.rs` `refresh_preview_handler` |
 | `POST /preview_ftps` | `crates/tgab-web/src/preview.rs` `refresh_ftps_preview_handler` |
@@ -66,7 +66,7 @@ Captured at T0.1 on branch `main` (2026-12-29), before any code was moved:
 | `POST /suggest_new_range` | `crates/tgab-web/src/channels_routes.rs` `suggest_new_range_handler` |
 | `POST /authorize` | `crates/tgab-web/src/actions.rs` `authorize_handler` (retired phone auth: always `410 Gone` JSON `{"error":"use_qr_login"}`; QR flow listed under (b2)) |
 | `POST /start` | `crates/tgab-web/src/forms.rs` `start_handler` |
-| `POST /start_upload` | removed — uploads run continuously through the always-on upload worker (`StopControls::start_uploads` in `crates/tgab-app/src/stop.rs`); the parity `main.js` still posts `/start_upload` (tracked follow-up) |
+| `POST /start_upload` | removed — uploads run continuously through the always-on upload worker (`StopControls::start_uploads` in `crates/tgab-app/src/stop.rs`); the parity UI renders the upload toggle disabled with an auto-mode hint |
 | `POST /stop_server` | `crates/tgab-web/src/actions.rs` `stop_server_handler` |
 | `POST /stop_download` | `crates/tgab-web/src/actions.rs` `stop_download_handler` |
 
@@ -177,8 +177,9 @@ Full matrix from the rewrite plan, with the status of this T12.1 sweep
 
 ## Known parity gaps
 
-- The parity UI script `crates/tgab-web/static/js/main.js` still calls the
-  removed `/status_stream` and `/start_upload` endpoints; the current status
-  stream is `GET /api/v1/events` and uploads run continuously. Tracked as a
-  follow-up card so the parity UI and the v2 endpoints agree until the Phase 11
-  redesign replaces the parity templates.
+- None open for the parity UI: `crates/tgab-web/static/js/main.js` no longer
+  references the removed `/status_stream` and `/start_upload` endpoints. It
+  subscribes to `GET /api/v1/events` (named `state` events) for live status,
+  and the upload toggle is rendered disabled with an auto-mode hint because
+  v2 uploads run continuously through the always-on upload worker. Enforced
+  by `crates/tgab-web/tests/parity_ui.rs`.

@@ -1,5 +1,8 @@
 import { byId, escapeHtml, formatEta, formatSpeed } from './utils.js';
 
+const UPLOAD_AUTO_TITLE =
+  'Загрузка файлов выполняется автоматически: upload-воркер в v2 запущен постоянно.';
+
 export function updateRunButtons(status) {
   const downloadBtn = byId('download-toggle-btn');
   const uploadBtn = byId('upload-toggle-btn');
@@ -8,37 +11,26 @@ export function updateRunButtons(status) {
   const running = !!status.running;
   const mode = String(status.mode || 'idle');
 
-  const resetButtonStyle = (button, secondary) => {
-    button.classList.remove('danger');
-    button.classList.toggle('secondary', !!secondary);
-  };
+  // v2 runs the upload worker continuously, so the parity upload toggle is
+  // informational only: it never starts or cancels uploads.
+  uploadBtn.textContent = 'Начать загрузку';
+  uploadBtn.title = UPLOAD_AUTO_TITLE;
+  uploadBtn.classList.remove('danger');
+  uploadBtn.classList.add('secondary');
+  uploadBtn.disabled = true;
 
   if (running && mode === 'download') {
     downloadBtn.textContent = 'Прервать скачивание';
     downloadBtn.classList.remove('secondary');
     downloadBtn.classList.add('danger');
-    uploadBtn.textContent = 'Начать загрузку';
-    resetButtonStyle(uploadBtn, true);
-    uploadBtn.disabled = true;
-    return;
-  }
-
-  if (running && mode === 'upload') {
-    uploadBtn.textContent = 'Прервать загрузку';
-    uploadBtn.classList.remove('secondary');
-    uploadBtn.classList.add('danger');
-    downloadBtn.textContent = 'Начать скачивание';
-    resetButtonStyle(downloadBtn, false);
-    downloadBtn.disabled = true;
+    downloadBtn.disabled = false;
     return;
   }
 
   downloadBtn.textContent = 'Начать скачивание';
-  uploadBtn.textContent = 'Начать загрузку';
-  resetButtonStyle(downloadBtn, false);
-  resetButtonStyle(uploadBtn, true);
+  downloadBtn.classList.remove('danger');
+  downloadBtn.classList.toggle('secondary', false);
   downloadBtn.disabled = false;
-  uploadBtn.disabled = false;
 }
 
 function setText(id, text) {

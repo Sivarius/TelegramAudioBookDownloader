@@ -325,8 +325,11 @@ async function applyDownloadNewRange(enabled) {
 function connectStatusStream() {
   if (!window.EventSource) return;
 
-  const eventSource = new EventSource('/status_stream');
-  eventSource.onmessage = (event) => {
+  // v2 SSE endpoint: frames are named `state`, `progress` and `log`; the
+  // stream opens with the current status snapshot as a `state` event.
+  const eventSource = new EventSource('/api/v1/events');
+
+  const handleStateEvent = (event) => {
     try {
       const payload = JSON.parse(event.data || '{}');
       applyStatusPayload(payload);
@@ -334,11 +337,14 @@ function connectStatusStream() {
       // ignore malformed payload
     }
   };
+
+  eventSource.addEventListener('state', handleStateEvent);
+  // Fallback for unnamed frames (e.g. a proxy that strips event names).
+  eventSource.onmessage = handleStateEvent;
 }
 
 function bindPrimaryActions() {
   const downloadBtn = byId('download-toggle-btn');
-  const uploadBtn = byId('upload-toggle-btn');
 
   if (downloadBtn) {
     downloadBtn.addEventListener('click', async () => {
@@ -352,31 +358,15 @@ function bindPrimaryActions() {
           submitControlAction('/stop_download');
           return;
         }
-        if (!running) submitControlAction('/start');
+        submitControlAction('/start');
       } catch {
         submitControlAction('/start');
       }
     });
   }
 
-  if (uploadBtn) {
-    uploadBtn.addEventListener('click', async () => {
-      try {
-        const response = await fetch('/status', { cache: 'no-store' });
-        const state = await response.json();
-        const running = !!state.running;
-        const mode = String(state.mode || 'idle');
-
-        if (running && mode === 'upload') {
-          submitControlAction('/stop_download');
-          return;
-        }
-        if (!running) submitControlAction('/start_upload');
-      } catch {
-        submitControlAction('/start_upload');
-      }
-    });
-  }
+  // The v2 upload worker runs continuously, so #upload-toggle-btn is rendered
+  // disabled with an explanatory hint and has no click handler.
 }
 
 function bindFormSubmitRouting() {
