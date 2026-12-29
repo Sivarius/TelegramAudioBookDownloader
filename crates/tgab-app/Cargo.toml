@@ -9,14 +9,17 @@ async-trait = "0.1"
 chrono.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+tgab-config = { path = "../tgab-config" }
 tgab-store = { path = "../tgab-store" }
 tgab-telegram = { path = "../tgab-telegram" }
+tgab-upload = { path = "../tgab-upload" }
 tokio.workspace = true
 tokio-util = "0.7"
 tracing.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+tempfile = "3"
 tgab-store = { path = "../tgab-store", features = ["test-support"] }
 
 [lints]
