@@ -30,6 +30,7 @@ pub mod checks;
 pub mod debug;
 pub mod events;
 pub mod forms;
+pub mod preview;
 pub mod templates;
 
 use std::sync::Arc;
@@ -64,6 +65,11 @@ pub struct AppDeps {
     /// `/warmup_ftps_manifest`. When absent the production
     /// [`checks::RealConnectionChecks`] implementation is used.
     pub connection_checks: Option<Arc<dyn checks::ConnectionChecks>>,
+    /// Preview listing source backing `POST /preview` and `POST /preview_ftps`.
+    /// When absent the production [`preview::RealPreviewProvider`] is used.
+    pub preview_provider: Option<Arc<dyn preview::PreviewProvider>>,
+    /// Cached preview rows rendered by the index page.
+    pub preview_cache: preview::PreviewCache,
 }
 
 impl AppDeps {
@@ -76,6 +82,8 @@ impl AppDeps {
             debug,
             settings_store: None,
             connection_checks: None,
+            preview_provider: None,
+            preview_cache: preview::PreviewCache::new(),
         }
     }
 
@@ -99,6 +107,13 @@ impl AppDeps {
         self.connection_checks = Some(checks);
         self
     }
+
+    /// Installs the preview listing source backing `POST /preview` and
+    /// `POST /preview_ftps`.
+    pub fn with_preview_provider(mut self, provider: Arc<dyn preview::PreviewProvider>) -> Self {
+        self.preview_provider = Some(provider);
+        self
+    }
 }
 
 /// Builds the application router with every registered route.
@@ -114,6 +129,8 @@ pub fn router(deps: AppDeps) -> Router {
         .route("/", get(forms::index_handler))
         .route("/start", post(forms::start_handler))
         .route("/status", get(status_handler))
+        .route("/preview", post(preview::refresh_preview_handler))
+        .route("/preview_ftps", post(preview::refresh_ftps_preview_handler))
         .route("/check_sftp", post(checks::check_sftp_handler))
         .route("/check_ftps", post(checks::check_ftps_handler))
         .route(
@@ -141,11 +158,14 @@ pub fn grammers_qr_factory(config: &Settings) -> QrRpcFactory {
     let session_path = config.session_path.clone();
     let api_id = config.api_id;
     let api_hash = config.api_hash.clone();
+    let proxy = config.proxy.clone();
     Arc::new(move || {
         let (api_id, api_hash) =
             tgab_telegram::credentials::try_resolve(api_id, api_hash.as_deref())
                 .map_err(|err| anyhow::anyhow!("{err}"))?;
-        let rpc = GrammersQrRpc::connect_path(&session_path, api_id, api_hash)?;
+        // Pass the configured proxy so a PROXY_TYPE=http/mtproxy config fails
+        // here with its TransportError message instead of connecting directly.
+        let rpc = GrammersQrRpc::connect_path_with_proxy(&session_path, api_id, api_hash, &proxy)?;
         Ok(Box::new(rpc) as Box<dyn QrRpc>)
     })
 }

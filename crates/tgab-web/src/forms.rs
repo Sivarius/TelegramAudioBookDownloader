@@ -804,10 +804,13 @@ pub fn start_download_run(state: &AppState, download_concurrency: u32) {
 
 /// Builds the full [`IndexTemplate`] context from the runtime status snapshot.
 ///
-/// Preview caches are not part of `AppState` yet; T7.4 fills the preview
-/// vectors. `need_code`/`need_password` belong to the QR login flow.
+/// Preview rows and the FTPS preview meta line come from the shared
+/// [`AppDeps::preview_cache`] populated by `POST /preview` and
+/// `POST /preview_ftps`. `need_code`/`need_password` belong to the QR login
+/// flow.
 pub fn index_template(deps: &AppDeps, form: FormView, message: impl Into<String>) -> IndexTemplate {
     let runtime = deps.state.status();
+    let (preview, ftps_remote_preview, ftps_remote_preview_meta) = deps.preview_cache.snapshot();
     IndexTemplate {
         form,
         status: StatusView::from_runtime(&runtime),
@@ -833,9 +836,9 @@ pub fn index_template(deps: &AppDeps, form: FormView, message: impl Into<String>
         message: message.into(),
         need_code: false,
         need_password: false,
-        preview: Vec::new(),
-        ftps_remote_preview: Vec::new(),
-        ftps_remote_preview_meta: String::new(),
+        preview,
+        ftps_remote_preview,
+        ftps_remote_preview_meta,
     }
 }
 
