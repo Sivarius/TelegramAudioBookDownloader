@@ -25,7 +25,10 @@
 //! Poll and password respond `409 Conflict` when no QR flow has been started
 //! (`{"error":"..."}`); upstream Telegram failures respond `502 Bad Gateway`.
 
+pub mod assets;
 pub mod debug;
+pub mod forms;
+pub mod templates;
 
 use std::sync::Arc;
 
@@ -51,6 +54,10 @@ pub struct AppDeps {
     pub config: Settings,
     /// Debug log path and tracing filter toggle (`/debug_logs`, `/debug_mode`).
     pub debug: debug::DebugController,
+    /// Optional `app_settings` persistence for the root page settings form
+    /// (`GET /`, `POST /start`). When absent the form renders defaults and
+    /// `POST /start` skips persistence.
+    pub settings_store: Option<Arc<dyn forms::SettingsStore>>,
 }
 
 impl AppDeps {
@@ -61,12 +68,21 @@ impl AppDeps {
             state,
             config,
             debug,
+            settings_store: None,
         }
     }
 
     /// Replaces the debug controller (e.g. to install a tracing reload handle).
     pub fn with_debug(mut self, debug: debug::DebugController) -> Self {
         self.debug = debug;
+        self
+    }
+
+    /// Installs the `app_settings` store backing the settings form.
+    ///
+    /// Production code passes `Arc::new(SettingsRepo::new(&db))`.
+    pub fn with_settings_store(mut self, store: Arc<dyn forms::SettingsStore>) -> Self {
+        self.settings_store = Some(store);
         self
     }
 }
@@ -81,9 +97,12 @@ pub fn router(deps: AppDeps) -> Router {
         deps.state.set_qr_factory(grammers_qr_factory(&deps.config));
     }
     Router::new()
+        .route("/", get(forms::index_handler))
+        .route("/start", post(forms::start_handler))
         .route("/status", get(status_handler))
         .route("/debug_logs", get(debug::debug_logs_handler))
         .route("/debug_mode", post(debug::debug_mode_handler))
+        .route("/static/{*path}", get(assets::static_handler))
         .route("/api/v1/auth/qr/start", post(qr_start_handler))
         .route("/api/v1/auth/qr/poll", post(qr_poll_handler))
         .route("/api/v1/auth/qr/password", post(qr_password_handler))
