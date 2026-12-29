@@ -12,6 +12,7 @@
 //! helpers, menu labels, generated icon pixels and port resolution are portable
 //! and unit-tested in `tests/desktop.rs`.
 
+#[cfg(windows)]
 use std::time::Duration;
 
 /// Name of the Windows named mutex guarding against a second desktop instance.
@@ -31,6 +32,7 @@ pub const MENU_QUIT: &str = "Quit";
 /// Tray icon edge length in pixels.
 pub const TRAY_ICON_SIZE: u32 = 32;
 /// How long [`spawn_tray`] waits for the tray thread to install the icon.
+#[cfg(windows)]
 const TRAY_START_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Pure desktop-mode decision.
