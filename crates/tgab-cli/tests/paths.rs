@@ -23,7 +23,8 @@ fn paths_resolve_windows_defaults() {
         ("USERPROFILE", r"C:\Users\alice"),
     ]));
 
-    let data_dir = PathBuf::from(r"C:\Users\alice\AppData\Local\tgab");
+    let local_app_data = PathBuf::from(r"C:\Users\alice\AppData\Local");
+    let data_dir = local_app_data.join("tgab");
     assert_eq!(paths.data_dir, data_dir);
     assert_eq!(paths.pgdata_dir, data_dir.join("pgdata"));
     assert_eq!(paths.logs_dir, data_dir.join("logs"));
@@ -36,7 +37,9 @@ fn paths_resolve_windows_defaults() {
     assert_eq!(paths.config_file, data_dir.join("config.toml"));
     assert_eq!(
         paths.downloads_dir,
-        PathBuf::from(r"C:\Users\alice\Downloads\tgab")
+        PathBuf::from(r"C:\Users\alice")
+            .join("Downloads")
+            .join("tgab")
     );
 }
 
@@ -70,11 +73,13 @@ fn paths_empty_override_values_are_ignored() {
 
     assert_eq!(
         paths.data_dir,
-        PathBuf::from(r"C:\Users\alice\AppData\Local\tgab")
+        PathBuf::from(r"C:\Users\alice\AppData\Local").join("tgab")
     );
     assert_eq!(
         paths.downloads_dir,
-        PathBuf::from(r"C:\Users\alice\Downloads\tgab")
+        PathBuf::from(r"C:\Users\alice")
+            .join("Downloads")
+            .join("tgab")
     );
 }
 
