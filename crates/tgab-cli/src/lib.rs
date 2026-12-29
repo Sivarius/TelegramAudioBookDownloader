@@ -2,6 +2,7 @@
 
 pub mod bootstrap;
 pub mod cli;
+pub mod desktop;
 pub mod doctor;
 pub mod embedded_pg;
 pub mod healthcheck;

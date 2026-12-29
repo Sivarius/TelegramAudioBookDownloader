@@ -48,6 +48,7 @@ use tgab_web::{AppDeps, router as web_router};
 use tracing_appender::non_blocking::WorkerGuard;
 
 use crate::bootstrap::{connect_gateway, database_target};
+use crate::desktop::{self, SingleInstanceGuard, TrayHandle};
 use crate::embedded_pg::{EmbeddedPostgres, ensure_running};
 use crate::paths::{Paths, resolve_paths, rolling_log_writer};
 use crate::pg_mode::{
@@ -102,6 +103,10 @@ pub struct LoadedServe {
     /// Embedded PostgreSQL started (or reused) for [`PgMode::Embedded`]; it is
     /// stopped again on graceful shutdown.
     pub embedded_pg: Option<EmbeddedPostgres>,
+    /// Desktop mode: the Windows tray app is active. The bind host is forced
+    /// to `127.0.0.1`, the single-instance guard is held and a tray icon is
+    /// installed (see [`crate::desktop`]).
+    pub desktop: bool,
 }
 
 /// Which background workers [`start_workers`] managed to spawn.
@@ -131,16 +136,28 @@ pub struct WiredApp {
 /// Resolves bind host/port and the browser preference from CLI flags and
 /// settings. `--no-open` beats `--open-browser`, which beats the setting.
 pub fn resolve_bind(args: &ServeArgs, settings: &Settings) -> ServeBind {
+    resolve_bind_with(args, settings, false)
+}
+
+/// Like [`resolve_bind`], but in desktop mode the host is always loopback
+/// (`127.0.0.1`) regardless of `--host` or `APP_HOST`: the Windows tray app
+/// never exposes the UI to the network. Port and browser preference keep the
+/// normal precedence.
+pub fn resolve_bind_with(args: &ServeArgs, settings: &Settings, desktop: bool) -> ServeBind {
     let flag_host = args
         .host
         .as_deref()
         .map(str::trim)
         .filter(|host| !host.is_empty());
     let setting_host = settings.app_host.trim();
-    let host = flag_host
-        .or((!setting_host.is_empty()).then_some(setting_host))
-        .unwrap_or("127.0.0.1")
-        .to_string();
+    let host = if desktop {
+        "127.0.0.1".to_string()
+    } else {
+        flag_host
+            .or((!setting_host.is_empty()).then_some(setting_host))
+            .unwrap_or("127.0.0.1")
+            .to_string()
+    };
     let port = args.port.unwrap_or(settings.app_port);
     let open_browser = if args.no_open {
         false
@@ -262,6 +279,7 @@ pub async fn load_serve_config(
     if !is_valid_schema(&target.schema) {
         bail!("invalid schema name {:?}", target.schema);
     }
+    let desktop = desktop::desktop_mode(env);
 
     let (url, embedded_pg) = match mode {
         PgMode::External => {
@@ -296,13 +314,14 @@ pub async fn load_serve_config(
             .await
             .context("failed to read app_settings from PostgreSQL")?;
         let settings = load_settings(env, &db_values)?;
-        let bind = resolve_bind(args, &settings);
+        let bind = resolve_bind_with(args, &settings, desktop);
         Ok::<LoadedServe, anyhow::Error>(LoadedServe {
             settings,
             db,
             bind,
             mode,
             embedded_pg: None,
+            desktop,
         })
     }
     .await;
@@ -436,7 +455,7 @@ pub async fn wait_for_shutdown(token: CancellationToken) {
     }
     tokio::select! {
         _ = token.cancelled() => {
-            info!("shutdown requested via POST /stop_server");
+            info!("shutdown requested");
         }
         result = tokio::signal::ctrl_c() => {
             if let Err(err) = result {
@@ -510,14 +529,42 @@ fn init_debug_controller(
 /// Runs `tgab serve` until graceful shutdown.
 pub async fn execute(args: &ServeArgs) -> Result<()> {
     let env = |key: &str| std::env::var(key).ok();
+    // Desktop mode holds the single-instance mutex before touching PostgreSQL
+    // so a second launch returns immediately. A second launch opens the
+    // existing UI in the browser (unless `--no-open`) and exits cleanly.
+    let desktop = desktop::desktop_mode(&env);
+    let _instance_guard: Option<SingleInstanceGuard> = if desktop {
+        match desktop::acquire_instance(desktop::INSTANCE_MUTEX_NAME)? {
+            Some(guard) => Some(guard),
+            None => {
+                let port = desktop::desktop_port(args.port, &env);
+                let url = browser_url("127.0.0.1", port);
+                info!(%url, "tgab is already running; exiting second instance");
+                println!("tgab is already running: {url}");
+                if !args.no_open
+                    && let Err(err) = spawn_browser(&url)
+                {
+                    warn!(error = %err, "failed to open the browser for the running instance");
+                }
+                return Ok(());
+            }
+        }
+    } else {
+        None
+    };
     let LoadedServe {
         settings,
         db,
         bind,
         mode,
         embedded_pg,
+        desktop: desktop_mode,
     } = load_serve_config(args, &env).await?;
-    info!(mode = mode.as_str(), "PostgreSQL storage mode selected");
+    info!(
+        mode = mode.as_str(),
+        desktop = desktop_mode,
+        "PostgreSQL storage mode selected"
+    );
     let paths = resolve_paths(env);
     let (debug, _log_guard) = init_debug_controller(&settings, &paths);
 
@@ -554,9 +601,28 @@ pub async fn execute(args: &ServeArgs) -> Result<()> {
     println!("tgab web UI listening on {url}");
     schedule_browser(bind.open_browser, &url);
 
+    // Tray icon (desktop mode): Open UI spawns the browser, Quit cancels the
+    // shutdown token so the normal graceful shutdown below stops the workers
+    // and the embedded PostgreSQL cluster.
+    let mut tray: Option<TrayHandle> = if desktop_mode {
+        match desktop::spawn_tray(url.clone(), shutdown.clone()) {
+            Ok(handle) => Some(handle),
+            Err(err) => {
+                let reason = format!("{err:#}").replace(['\n', '\r'], " ");
+                warn!(error = %reason, "system tray unavailable; continuing without tray icon");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     let serve_result = serve_on(listener, router, wait_for_shutdown(shutdown)).await;
     stop_controls.stop_all().await;
     stop_embedded_pg(embedded_pg).await;
+    if let Some(handle) = tray.as_mut() {
+        handle.close();
+    }
     serve_result?;
     info!("tgab web UI stopped");
     Ok(())
