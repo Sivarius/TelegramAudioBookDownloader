@@ -297,6 +297,18 @@ impl<T> Queue<T> {
     pub fn take_receiver(&self) -> Option<mpsc::Receiver<T>> {
         lock(&self.rx).take()
     }
+
+    /// Hands a previously taken receiving end back after a worker stopped, so
+    /// a restarted worker can keep consuming queued items (T6.6 restart).
+    /// Returns `false` when the queue already holds a receiver.
+    pub fn put_receiver(&self, rx: mpsc::Receiver<T>) -> bool {
+        let mut guard = lock(&self.rx);
+        if guard.is_some() {
+            return false;
+        }
+        *guard = Some(rx);
+        true
+    }
 }
 
 /// Factory that builds a fresh QR RPC client on demand for each QR login flow.
@@ -429,6 +441,53 @@ impl AppState {
             s.ftps_available = available;
             s.ftps_message = message;
             s.ftps_updated_at = timestamp();
+        });
+    }
+
+    /// Resets the per-run status fields exactly like the legacy `_start_worker`
+    /// `_set_status(...)` call in `web/app.py` and marks the app as running in
+    /// `mode` (`"download"` or `"upload"`).
+    pub fn begin_worker_status(&self, mode: &str, concurrency: u32) {
+        let message = if mode == "upload" {
+            "Upload запущен."
+        } else {
+            "Скачивание запущено."
+        };
+        self.update(|s| {
+            s.running = true;
+            s.message = message.to_string();
+            s.downloaded = 0;
+            s.failed = 0;
+            s.skipped = 0;
+            s.sftp_uploaded = 0;
+            s.sftp_skipped = 0;
+            s.sftp_failed = 0;
+            s.progress_percent = 0;
+            s.progress_received = 0;
+            s.progress_total = 0;
+            s.upload_progress_percent = 0;
+            s.upload_progress_received = 0;
+            s.upload_progress_total = 0;
+            s.upload_progress_speed_bps = 0.0;
+            s.upload_progress_eta_sec = 0.0;
+            s.file_progresses.clear();
+            s.upload_file_progresses.clear();
+            s.current_message_id.clear();
+            s.last_file.clear();
+            s.configured_concurrency = concurrency;
+            s.current_concurrency = concurrency;
+            s.mode = mode.to_string();
+        });
+    }
+
+    /// Marks the app as idle (`running=false`, `mode="idle"`) with `message`,
+    /// mirroring legacy `_set_status(running=False, mode="idle", message=...)`.
+    pub fn mark_idle(&self, message: impl Into<String>) {
+        let message = message.into();
+        self.update(|s| {
+            s.running = false;
+            s.mode = "idle".to_string();
+            s.message = message;
         });
     }
 

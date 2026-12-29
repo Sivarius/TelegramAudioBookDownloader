@@ -287,35 +287,40 @@ impl DownloadWorker {
     /// Processes a finite batch of jobs with bounded concurrency and waits for
     /// all of them to finish.
     pub async fn process_batch(self: Arc<Self>, jobs: Vec<DownloadJob>) -> DownloadReport {
-        let (tx, rx) = mpsc::channel(jobs.len().max(1));
+        let (tx, mut rx) = mpsc::channel(jobs.len().max(1));
         for job in jobs {
             if tx.send(job).await.is_err() {
                 break;
             }
         }
         drop(tx);
-        self.process_jobs(CancellationToken::new(), rx).await
+        self.process_jobs(CancellationToken::new(), &mut rx).await
     }
 
     /// Runs the worker loop, consuming [`AppState::download_queue`] until
     /// `shutdown` is cancelled (or the queue closes). In-flight downloads are
-    /// cancelled as well and leave no `.part` file behind.
+    /// cancelled as well and leave no `.part` file behind. When stopped, the
+    /// queue receiver is handed back so a restarted worker keeps consuming
+    /// jobs that are still queued.
     ///
-    /// Returns a report with every processed job; calling `run` twice on the
-    /// same [`AppState`] returns an empty report because the queue receiver can
-    /// only be taken once.
+    /// Returns a report with every processed job.
     pub async fn run(self: Arc<Self>, shutdown: CancellationToken) -> DownloadReport {
-        let Some(rx) = self.state.download_queue.take_receiver() else {
+        let Some(mut rx) = self.state.download_queue.take_receiver() else {
             warn!("download queue receiver already taken; worker did not start");
             return DownloadReport::default();
         };
-        self.process_jobs(shutdown, rx).await
+        let state = Arc::clone(&self.state);
+        let report = self.process_jobs(shutdown.clone(), &mut rx).await;
+        if shutdown.is_cancelled() {
+            let _ = state.download_queue.put_receiver(rx);
+        }
+        report
     }
 
     async fn process_jobs(
         self: Arc<Self>,
         shutdown: CancellationToken,
-        mut rx: mpsc::Receiver<DownloadJob>,
+        rx: &mut mpsc::Receiver<DownloadJob>,
     ) -> DownloadReport {
         let semaphore = Arc::new(Semaphore::new(self.concurrency()));
         let mut tasks: JoinSet<DownloadOutcome> = JoinSet::new();
