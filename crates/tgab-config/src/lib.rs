@@ -4,6 +4,7 @@
 //! loading, validation, MTProxy link parsing, and folder-name sanitization.
 
 pub mod load;
+pub mod mtproxy;
 pub mod naming;
 pub mod settings;
 
