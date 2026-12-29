@@ -2658,6 +2658,8 @@ version = "2.0.0-dev.0"
 name = "tgab-upload"
 version = "2.0.0-dev.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "unicode-normalization",

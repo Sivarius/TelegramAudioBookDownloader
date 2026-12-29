@@ -1,2 +1,3 @@
 pub mod ftps_name_resolver;
 pub mod hash;
+pub mod manifest;
