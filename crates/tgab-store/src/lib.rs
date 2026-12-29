@@ -6,6 +6,7 @@
 pub mod channel_state_repo;
 pub mod db;
 pub mod downloads_repo;
+pub mod listing_cache_repo;
 pub mod local_meta_repo;
 pub mod models;
 pub mod preferences_repo;
