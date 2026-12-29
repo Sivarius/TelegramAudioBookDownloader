@@ -8,6 +8,7 @@ anyhow.workspace = true
 async-trait = "0.1"
 chrono.workspace = true
 serde.workspace = true
+thiserror.workspace = true
 tgab-store = { path = "../tgab-store" }
 tgab-telegram = { path = "../tgab-telegram" }
 tokio.workspace = true

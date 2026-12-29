@@ -49,6 +49,27 @@ pub trait QrRpc: Send {
     async fn migrate(&mut self, dc_id: i32) -> Result<()>;
 }
 
+/// Blanket impl so a type-erased RPC client can drive a [`LoginFlow`] stored in
+/// application state (the flow type is generic over its RPC implementation).
+#[async_trait]
+impl QrRpc for Box<dyn QrRpc> {
+    async fn export_token(&mut self, except: &[i64]) -> Result<LoginToken> {
+        self.as_mut().export_token(except).await
+    }
+
+    async fn import_token(&mut self, token: &[u8]) -> Result<()> {
+        self.as_mut().import_token(token).await
+    }
+
+    async fn check_password(&mut self, password: &str) -> Result<AuthorizedUser> {
+        self.as_mut().check_password(password).await
+    }
+
+    async fn migrate(&mut self, dc_id: i32) -> Result<()> {
+        self.as_mut().migrate(dc_id).await
+    }
+}
+
 /// Coarse lifecycle state of a [`LoginFlow`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginState {

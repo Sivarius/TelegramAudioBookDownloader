@@ -8,9 +8,11 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use serde::{Deserialize, Serialize};
+use tgab_telegram::gateway::QrPoll;
+use tgab_telegram::login::{AuthorizedUser, LoginFlow, LoginState, QrRpc};
 use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
@@ -297,12 +299,37 @@ impl<T> Queue<T> {
     }
 }
 
+/// Factory that builds a fresh QR RPC client on demand for each QR login flow.
+pub type QrRpcFactory = Arc<dyn Fn() -> anyhow::Result<Box<dyn QrRpc>> + Send + Sync>;
+
+/// Error from a QR login operation on [`AppState`].
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum QrFlowError {
+    /// No QR RPC factory is installed on the state.
+    #[error("qr login is not configured")]
+    NotConfigured,
+    /// `POST /api/v1/auth/qr/start` has not created a flow yet.
+    #[error("qr login has not been started")]
+    NotStarted,
+    /// Building the QR RPC client failed.
+    #[error("{0}")]
+    Factory(String),
+    /// A Telegram RPC call failed.
+    #[error("{0}")]
+    Flow(String),
+    /// The submitted 2FA password was rejected.
+    #[error("{0}")]
+    Password(String),
+}
+
 /// Shared application state: runtime status, event bus, stop flag and queues.
 pub struct AppState {
     status: RwLock<RuntimeStatus>,
     version: AtomicU64,
     events: broadcast::Sender<Event>,
     cancel: Mutex<CancellationToken>,
+    qr_factory: RwLock<Option<QrRpcFactory>>,
+    qr_flow: tokio::sync::Mutex<Option<LoginFlow<Box<dyn QrRpc>>>>,
     /// Audio messages waiting to be downloaded (filled by channel scans).
     pub download_queue: Queue<DownloadJob>,
     /// Downloaded files waiting to be uploaded.
@@ -323,6 +350,8 @@ impl AppState {
             version: AtomicU64::new(0),
             events,
             cancel: Mutex::new(CancellationToken::new()),
+            qr_factory: RwLock::new(None),
+            qr_flow: tokio::sync::Mutex::new(None),
             download_queue: Queue::new(queue_capacity),
             upload_queue: Queue::new(queue_capacity),
         }
@@ -425,6 +454,88 @@ impl AppState {
     pub fn request_stop(&self) {
         lock(&self.cancel).cancel();
         self.update(|s| s.running = false);
+    }
+
+    /// Installs (or replaces) the factory used to create QR login flows.
+    pub fn set_qr_factory(&self, factory: QrRpcFactory) {
+        *write_lock(&self.qr_factory) = Some(factory);
+    }
+
+    /// Whether a QR login factory has been installed.
+    pub fn has_qr_factory(&self) -> bool {
+        read_lock(&self.qr_factory).is_some()
+    }
+
+    /// Creates a fresh [`LoginFlow`] on demand from the installed factory,
+    /// replaces any previous flow and returns the first poll result.
+    ///
+    /// The new flow is installed even if its first poll fails, so callers can
+    /// retry with [`AppState::poll_qr`] or start again.
+    pub async fn start_qr_flow(&self) -> Result<QrPoll, QrFlowError> {
+        let factory = read_lock(&self.qr_factory)
+            .clone()
+            .ok_or(QrFlowError::NotConfigured)?;
+        let rpc = factory().map_err(|err| QrFlowError::Factory(err.to_string()))?;
+
+        let mut slot = self.qr_flow.lock().await;
+        *slot = Some(LoginFlow::new(rpc));
+        let flow = slot.as_mut().expect("flow was just installed");
+        let poll = flow
+            .poll()
+            .await
+            .map_err(|err| QrFlowError::Flow(err.to_string()))?;
+        self.record_qr_authorization(flow);
+        Ok(poll)
+    }
+
+    /// Advances the active QR login flow by one step; fails with
+    /// [`QrFlowError::NotStarted`] when no flow is active.
+    pub async fn poll_qr(&self) -> Result<QrPoll, QrFlowError> {
+        let mut slot = self.qr_flow.lock().await;
+        let flow = slot.as_mut().ok_or(QrFlowError::NotStarted)?;
+        let poll = flow
+            .poll()
+            .await
+            .map_err(|err| QrFlowError::Flow(err.to_string()))?;
+        self.record_qr_authorization(flow);
+        Ok(poll)
+    }
+
+    /// Submits the 2FA password to the active QR login flow and returns the
+    /// authorized user. A rejected password is reported as
+    /// [`QrFlowError::Password`] and leaves the flow waiting for a retry.
+    pub async fn submit_qr_password(&self, password: &str) -> Result<AuthorizedUser, QrFlowError> {
+        let mut slot = self.qr_flow.lock().await;
+        let flow = slot.as_mut().ok_or(QrFlowError::NotStarted)?;
+        flow.submit_password(password)
+            .await
+            .map_err(|err| QrFlowError::Password(err.to_string()))?;
+        self.record_qr_authorization(flow);
+        match flow.state() {
+            LoginState::Authorized(user) => Ok(user.clone()),
+            _ => Err(QrFlowError::Flow(
+                "password accepted but login did not complete".to_string(),
+            )),
+        }
+    }
+
+    /// Current Telegram authorization: the active QR flow's user when it has
+    /// authorized, otherwise the last known legacy `auth_authorized` flag.
+    pub async fn qr_status(&self) -> (bool, Option<AuthorizedUser>) {
+        let slot = self.qr_flow.lock().await;
+        if let Some(flow) = slot.as_ref()
+            && let LoginState::Authorized(user) = flow.state()
+        {
+            return (true, Some(user.clone()));
+        }
+        (self.status().auth_authorized, None)
+    }
+
+    /// Mirrors a completed QR login into the legacy `auth_*` status fields.
+    fn record_qr_authorization(&self, flow: &LoginFlow<Box<dyn QrRpc>>) {
+        if let LoginState::Authorized(_) = flow.state() {
+            self.set_auth_status(true, "Авторизация прошла успешно.");
+        }
     }
 
     /// Applies `f` under the write lock, bumps the version and broadcasts a
@@ -718,5 +829,18 @@ mod tests {
             Event::State { status } => assert!(status.running),
             other => panic!("unexpected event: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn qr_flow_requires_factory_and_started_flow() {
+        let state = AppState::new();
+        assert!(!state.has_qr_factory());
+        assert_eq!(state.start_qr_flow().await, Err(QrFlowError::NotConfigured));
+        assert_eq!(state.poll_qr().await, Err(QrFlowError::NotStarted));
+        assert_eq!(
+            state.submit_qr_password("hunter2").await,
+            Err(QrFlowError::NotStarted)
+        );
+        assert_eq!(state.qr_status().await, (false, None));
     }
 }
