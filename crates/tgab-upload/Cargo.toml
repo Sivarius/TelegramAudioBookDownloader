@@ -4,7 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+async-trait = "0.1"
 chrono.workspace = true
+russh = "0.67"
+russh-sftp = "4"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
@@ -14,11 +17,16 @@ sha2 = "0.10"
 suppaftp = { version = "8", features = ["rustls-ring", "deprecated"] }
 rustls-native-certs = "0.8"
 thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 unicode-normalization = "0.1"
 
 [dev-dependencies]
+async-trait = "0.1"
 chrono.workspace = true
+sha2 = "0.10"
 tempfile = "3"
+tokio.workspace = true
 
 [lints]
 workspace = true
