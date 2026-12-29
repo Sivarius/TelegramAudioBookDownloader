@@ -3,7 +3,12 @@ name = "tgab-cli"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "tgab"
+path = "src/main.rs"
+
 [dependencies]
+clap = { version = "4", features = ["derive"] }
 
 [lints]
 workspace = true
