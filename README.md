@@ -100,6 +100,22 @@ sudo apt-get install -y docker-ce-cli docker-buildx-plugin docker-compose-plugin
 
 См. полный список в `.env.example`.
 
+### Встроенные API-учётные данные (Rust 2.0)
+
+Rust-клиент (`crates/tgab-telegram`) входит в QR-логин со встроенными `api_id`/`api_hash`
+приложения, зарегистрированного мейнтейнером проекта в `my.telegram.org` (см.
+`docs/adr/0002-grammers-and-qr-login.md`). Пользовательские `api_id`/`api_hash` из
+настроек или окружения имеют приоритет и поддерживаются для self-hosting.
+
+Пока значения не зашиты в исходники, они задаются **на этапе компиляции**:
+
+```bash
+TGAB_BUILTIN_API_ID=12345 TGAB_BUILTIN_API_HASH=abc... cargo build --release
+```
+
+Если встроенные значения не заданы и переопределение не передано, запуск завершается
+ошибкой `built-in Telegram app credentials not configured`.
+
 ## Разработка
 
 ```bash
