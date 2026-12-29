@@ -7,5 +7,6 @@ pub mod embedded_pg;
 pub mod healthcheck;
 pub mod migrate;
 pub mod migrate_cli;
+pub mod paths;
 pub mod qr_login;
 pub mod serve;

@@ -26,6 +26,7 @@ tgab-web = { path = "../tgab-web" }
 tokio.workspace = true
 tokio-util = "0.7"
 tracing.workspace = true
+tracing-appender = "0.2"
 tracing-subscriber.workspace = true
 uuid.workspace = true
 

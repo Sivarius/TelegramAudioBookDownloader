@@ -39,10 +39,12 @@ use tgab_store::preferences_repo::PreferencesRepo;
 use tgab_store::settings_repo::SettingsRepo;
 use tgab_store::{Db, is_valid_schema};
 use tgab_telegram::gateway::TelegramGateway;
-use tgab_web::debug::{DebugController, FilterReloadHandle, default_debug_log_path};
+use tgab_web::debug::{DebugController, FilterReloadHandle};
 use tgab_web::{AppDeps, router as web_router};
+use tracing_appender::non_blocking::WorkerGuard;
 
 use crate::bootstrap::{connect_gateway, database_target};
+use crate::paths::{Paths, resolve_paths, rolling_log_writer};
 
 /// Legacy initial idle message (`web/runtime.py` `worker_status["message"]`).
 pub const INITIAL_IDLE_MESSAGE: &str = "Ожидание запуска.";
@@ -371,7 +373,15 @@ pub async fn wait_for_shutdown(token: CancellationToken) {
 /// Installs the process tracing subscriber with a reloadable `EnvFilter`
 /// seeded from `Settings::log_level` and returns the debug controller whose
 /// `POST /debug_mode` toggles that filter.
-fn init_debug_controller(settings: &Settings) -> DebugController {
+///
+/// Logs also roll daily into `<data dir>/logs/tgab.log` via
+/// `tracing-appender`; the returned guard must be kept alive for the lifetime
+/// of the process so buffered records are flushed on shutdown. The legacy
+/// `/debug_logs` compatibility file is `<data dir>/debug.log.txt`.
+fn init_debug_controller(
+    settings: &Settings,
+    paths: &Paths,
+) -> (DebugController, Option<WorkerGuard>) {
     use tracing_subscriber::EnvFilter;
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
@@ -386,18 +396,45 @@ fn init_debug_controller(settings: &Settings) -> DebugController {
     };
     let (filter, handle): (_, FilterReloadHandle) =
         tracing_subscriber::reload::Layer::new(EnvFilter::new(&base_filter));
-    let _ = tracing_subscriber::registry()
-        .with(filter)
-        .with(tracing_subscriber::fmt::layer())
-        .try_init();
-    DebugController::with_reload(default_debug_log_path(settings), base_filter, handle)
+    match rolling_log_writer(paths) {
+        Ok((writer, guard)) => {
+            let _ = tracing_subscriber::registry()
+                .with(filter)
+                .with(tracing_subscriber::fmt::layer())
+                .with(
+                    tracing_subscriber::fmt::layer()
+                        .with_ansi(false)
+                        .with_writer(writer),
+                )
+                .try_init();
+            (
+                DebugController::with_reload(&paths.debug_log_file, base_filter, handle),
+                Some(guard),
+            )
+        }
+        Err(err) => {
+            eprintln!(
+                "warning: failed to open log file in {}: {err}",
+                paths.logs_dir.display()
+            );
+            let _ = tracing_subscriber::registry()
+                .with(filter)
+                .with(tracing_subscriber::fmt::layer())
+                .try_init();
+            (
+                DebugController::with_reload(&paths.debug_log_file, base_filter, handle),
+                None,
+            )
+        }
+    }
 }
 
 /// Runs `tgab serve` until graceful shutdown.
 pub async fn execute(args: &ServeArgs) -> Result<()> {
     let env = |key: &str| std::env::var(key).ok();
     let loaded = load_serve_config(args, &env).await?;
-    let debug = init_debug_controller(&loaded.settings);
+    let paths = resolve_paths(env);
+    let (debug, _log_guard) = init_debug_controller(&loaded.settings, &paths);
 
     let gateway: Option<Arc<dyn TelegramGateway>> = match connect_gateway(&loaded.settings) {
         Ok(gateway) => Some(Arc::new(gateway)),
