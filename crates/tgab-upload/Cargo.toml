@@ -4,12 +4,20 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
+# suppaftp 8.0.x has no plain `rustls` feature: rustls is selected via
+# `rustls-ring` / `rustls-aws-lc-rs`. `deprecated` exposes
+# `connect_secure_implicit`, the only implicit-FTPS constructor.
+suppaftp = { version = "8", features = ["rustls-ring", "deprecated"] }
+rustls-native-certs = "0.8"
+thiserror.workspace = true
 unicode-normalization = "0.1"
 
 [dev-dependencies]
+chrono.workspace = true
 tempfile = "3"
 
 [lints]

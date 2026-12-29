@@ -1,0 +1,8 @@
+type=file;size=12345;modify=20240102030405;perm=adfr; 01 Глава.mp3
+type=dir;modify=20240102030405;perm=flcdmpe; sub dir
+type=cdir;modify=20240102030405;perm=el; .
+type=pdir;modify=20240102030405;perm=el; ..
+type=file;size=0; 00 intro.mp3
+type=file;size=42; spaced name.mp3
+type=OS.unix=slink:/target;size=7; link name
+malformed-without-space

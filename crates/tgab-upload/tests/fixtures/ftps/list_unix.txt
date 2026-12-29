@@ -1,0 +1,6 @@
+total 32
+drwxr-xr-x    2 ftp      ftp          4096 Jan 02 03:04 sub dir
+-rw-r--r--    1 ftp      ftp         12345 Jan 02 03:04 01 Глава.mp3
+-rw-r--r--    1 ftp      ftp             0 Jan 02  2023 empty.mp3
+lrwxrwxrwx    1 ftp      ftp             7 Jan 02 03:04 link name -> target file
+-rw-r--r--    1 1000     1000          512 Dec 31 23:59 spaced  name.mp3
