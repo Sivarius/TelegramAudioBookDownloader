@@ -1,7 +1,7 @@
 //! Harness tests for `tgab_store`: schema-name validation and schema-isolated migrations.
 //!
 //! Needs a reachable PostgreSQL at `TEST_DATABASE_URL`
-//! (default `postgres://tgab:***@127.0.0.1:55432/tgab_test`). Every test runs in its own
+//! (default `postgres://tgab:tgab@127.0.0.1:55432/tgab_test`). Every test runs in its own
 //! throw-away schema, so the tests pass in parallel.
 
 use tgab_store::db::Db;
@@ -12,7 +12,7 @@ use tgab_store::test_support::TestDb;
 #[tokio::test]
 async fn schema_name_validation_rejects_unsafe_names() {
     // Nothing listens on port 1: if validation did not run first we would see a connect error.
-    let unreachable = "postgres://tgab:***@127.0.0.1:1/tgab_test";
+    let unreachable = "postgres://tgab:tgab@127.0.0.1:1/tgab_test";
     let too_long = "a".repeat(64);
     let bad_names: Vec<&str> = vec![
         "public;drop",

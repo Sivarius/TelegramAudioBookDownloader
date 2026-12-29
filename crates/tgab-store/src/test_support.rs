@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 /// Matches the CI service and the `docker run` recipe from the rewrite plan; override via the
 /// `TEST_DATABASE_URL` environment variable.
-pub const DEFAULT_TEST_DATABASE_URL: &str = "postgres://tgab:***@127.0.0.1:55432/tgab_test";
+pub const DEFAULT_TEST_DATABASE_URL: &str = "postgres://tgab:tgab@127.0.0.1:55432/tgab_test";
 
 /// `TEST_DATABASE_URL` if set, otherwise [`DEFAULT_TEST_DATABASE_URL`].
 pub fn test_database_url() -> String {

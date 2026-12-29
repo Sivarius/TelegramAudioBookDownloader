@@ -11,8 +11,8 @@ use tgab_store::db::Db;
 use tgab_store::test_support::test_database_url;
 use uuid::Uuid;
 
-/// Replaces the username in a `postgres://user[:password]@host...` URL, keeping everything else.
-fn database_url_for_user(base: &str, user: &str) -> String {
+/// Rebuilds a `postgres://user:password@host...` URL with the given user and password.
+fn database_url_for_user(base: &str, user: &str, password: &str) -> String {
     let (scheme, rest) = base
         .split_once("://")
         .expect("database URL must contain a scheme");
@@ -22,7 +22,7 @@ fn database_url_for_user(base: &str, user: &str) -> String {
         .split_once('@')
         .map(|(_, host)| host)
         .unwrap_or(authority);
-    format!("{scheme}://{user}:***@{host}{tail}")
+    format!("{scheme}://{user}:{password}@{host}{tail}")
 }
 
 /// Admin connection helper for schema/role setup and teardown.
@@ -31,6 +31,7 @@ struct Admin {
     database_url: String,
     schema: String,
     role: Option<String>,
+    role_password: Option<String>,
 }
 
 impl Admin {
@@ -38,6 +39,7 @@ impl Admin {
         let suffix = Uuid::new_v4().simple().to_string();
         let schema = format!("{prefix}_{suffix}");
         let role = with_role.then(|| format!("{prefix}_role_{suffix}"));
+        let role_password = role.as_ref().map(|_| Uuid::new_v4().simple().to_string());
 
         let mut conn = PgConnection::connect(database_url)
             .await
@@ -46,11 +48,13 @@ impl Admin {
             .execute(&mut conn)
             .await
             .expect("create test schema");
-        if let Some(role) = &role {
-            sqlx::query(&format!("CREATE ROLE \"{role}\" LOGIN"))
-                .execute(&mut conn)
-                .await
-                .expect("create test role");
+        if let (Some(role), Some(password)) = (&role, &role_password) {
+            sqlx::query(&format!(
+                "CREATE ROLE \"{role}\" LOGIN PASSWORD '{password}'"
+            ))
+            .execute(&mut conn)
+            .await
+            .expect("create test role");
             sqlx::query(&format!("REVOKE ALL ON SCHEMA \"{schema}\" FROM PUBLIC"))
                 .execute(&mut conn)
                 .await
@@ -73,6 +77,7 @@ impl Admin {
             database_url: database_url.to_owned(),
             schema,
             role,
+            role_password,
         }
     }
 
@@ -84,6 +89,9 @@ impl Admin {
         database_url_for_user(
             &self.database_url,
             self.role.as_deref().expect("admin created without a role"),
+            self.role_password
+                .as_deref()
+                .expect("admin created without a role password"),
         )
     }
 }

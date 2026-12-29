@@ -5,7 +5,7 @@
 //! succeed without duplicate-object errors from the embedded migrations.
 //!
 //! Needs a reachable PostgreSQL at `TEST_DATABASE_URL`
-//! (default `postgres://tgab:***@127.0.0.1:55432/tgab_test`).
+//! (default `postgres://tgab:tgab@127.0.0.1:55432/tgab_test`).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
