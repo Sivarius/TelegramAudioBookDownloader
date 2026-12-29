@@ -753,10 +753,10 @@ pub async fn start_handler(State(deps): State<AppDeps>, body: String) -> Respons
         Ok(settings) => settings,
         Err(message) => return render_index(&deps, form, message),
     };
-    if let (Some(id), Some(hash)) = (settings.api_id, settings.api_hash.clone()) {
-        if let Ok(mut guard) = deps.credentials.write() {
-            *guard = Some((id, hash));
-        }
+    if let (Some(id), Some(hash)) = (settings.api_id, settings.api_hash.clone())
+        && let Ok(mut guard) = deps.credentials.write()
+    {
+        *guard = Some((id, hash));
     }
 
     let mut entries = settings_entries(&form, &settings);
