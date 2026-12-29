@@ -29,6 +29,8 @@ use suppaftp::rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, Signa
 use suppaftp::types::FileType as TransferType;
 use suppaftp::{FtpError, Mode, RustlsConnector, RustlsFtpStream, Status};
 
+use crate::ftps_encoding::{ListingDecoder, ListingKind, parse_listing_bytes};
+
 /// Default connect/read timeout (legacy `FTPS_TIMEOUT_SECONDS`).
 pub const FTPS_TIMEOUT_SECONDS: u64 = 30;
 /// Timeout for long operations such as uploads (legacy `FTPS_LONG_TIMEOUT_SECONDS`).
@@ -477,7 +479,7 @@ fn parse_dos_list_line(line: &str) -> Option<(String, &'static str, String)> {
 }
 
 /// Build legacy NLST fallback rows (`type`/`size`/`modify` empty).
-fn nlst_rows(names: &[String], remote_dir: &str, limit: usize) -> Vec<RemoteListEntry> {
+pub(crate) fn nlst_rows(names: &[String], remote_dir: &str, limit: usize) -> Vec<RemoteListEntry> {
     let limit = limit.max(1);
     let mut rows = Vec::new();
     for raw in names {
@@ -650,6 +652,62 @@ pub trait FtpTransport {
                 };
                 (rows, source)
             }
+        }
+    }
+
+    /// Whether [`FtpTransport::raw_listing`] returns raw server bytes (so
+    /// encoding negotiation can run). In-memory fakes that only produce
+    /// already-decoded rows keep the default `false`.
+    fn supports_raw_listing(&self) -> bool {
+        false
+    }
+
+    /// Raw, undecoded listing bytes for `remote_dir` (plan task T5.5). The
+    /// default reports unsupported; [`SuppaFtpTransport`] overrides it with a
+    /// data-channel command so listing bytes are decoded by
+    /// [`crate::ftps_encoding::ListingDecoder`] instead of suppaftp's lossy
+    /// UTF-8 conversion.
+    fn raw_listing(&mut self, _kind: ListingKind, _remote_dir: &str) -> Result<Vec<u8>, FtpsError> {
+        Err(FtpsError::Protocol(
+            "raw listing is not supported by this transport".to_string(),
+        ))
+    }
+
+    /// Legacy `list_dir_detailed_ftplib_sync` with encoding negotiation: try
+    /// `MLSD` raw bytes first, fall back to `NLST` on error, decoding each
+    /// payload through `decoder`. Returns `(rows, source)` like
+    /// [`FtpTransport::list_dir_detailed`]. Transports without raw listing
+    /// support (fakes) delegate to `list_dir_detailed`.
+    fn list_dir_detailed_with_encoding(
+        &mut self,
+        remote_dir: &str,
+        limit: usize,
+        decoder: &mut ListingDecoder,
+    ) -> (Vec<RemoteListEntry>, String) {
+        let limit = limit.max(1);
+        if !self.supports_raw_listing() {
+            return self.list_dir_detailed(remote_dir, limit);
+        }
+        match self.raw_listing(ListingKind::Mlsd, remote_dir) {
+            Ok(bytes) => {
+                let mut rows = parse_listing_bytes(ListingKind::Mlsd, &bytes, remote_dir, decoder);
+                rows.truncate(limit);
+                (rows, "ftplib:mlsd".to_string())
+            }
+            Err(_) => match self.raw_listing(ListingKind::Nlst, remote_dir) {
+                Ok(bytes) => {
+                    let mut rows =
+                        parse_listing_bytes(ListingKind::Nlst, &bytes, remote_dir, decoder);
+                    rows.truncate(limit);
+                    let source = if rows.is_empty() {
+                        String::new()
+                    } else {
+                        "ftplib:nlst".to_string()
+                    };
+                    (rows, source)
+                }
+                Err(_) => (Vec::new(), String::new()),
+            },
         }
     }
 }
@@ -853,5 +911,33 @@ impl FtpTransport for SuppaFtpTransport {
 
     fn is_connected(&self) -> bool {
         self.stream.is_some()
+    }
+
+    fn supports_raw_listing(&self) -> bool {
+        true
+    }
+
+    fn raw_listing(&mut self, kind: ListingKind, remote_dir: &str) -> Result<Vec<u8>, FtpsError> {
+        let base = match kind {
+            ListingKind::List => "LIST",
+            ListingKind::Mlsd => "MLSD",
+            ListingKind::Nlst => "NLST",
+        };
+        let dir = remote_dir.trim();
+        let command = if dir.is_empty() {
+            base.to_string()
+        } else {
+            format!("{base} {dir}")
+        };
+        let stream = self.stream()?;
+        let (_, mut data_stream) = stream
+            .custom_data_command(command, &[Status::AboutToSend, Status::AlreadyOpen])
+            .map_err(map_ftp_error)?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut data_stream, &mut bytes).map_err(FtpsError::Io)?;
+        stream
+            .close_data_connection(data_stream)
+            .map_err(map_ftp_error)?;
+        Ok(bytes)
     }
 }
