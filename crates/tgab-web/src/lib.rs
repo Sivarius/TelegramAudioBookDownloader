@@ -28,6 +28,7 @@
 pub mod assets;
 pub mod checks;
 pub mod debug;
+pub mod events;
 pub mod forms;
 pub mod templates;
 
@@ -126,6 +127,7 @@ pub fn router(deps: AppDeps) -> Router {
         .route("/api/v1/auth/qr/poll", post(qr_poll_handler))
         .route("/api/v1/auth/qr/password", post(qr_password_handler))
         .route("/api/v1/auth/status", get(auth_status_handler))
+        .route("/api/v1/events", get(events::events_handler))
         .with_state(deps)
 }
 

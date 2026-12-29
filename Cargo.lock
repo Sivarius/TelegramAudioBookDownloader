@@ -4459,6 +4459,7 @@ dependencies = [
  "askama",
  "async-trait",
  "axum",
+ "futures-util",
  "http-body-util",
  "rust-embed",
  "serde",
@@ -4469,6 +4470,7 @@ dependencies = [
  "tgab-telegram",
  "tgab-upload",
  "tokio",
+ "tokio-stream",
  "tower",
  "tracing",
  "tracing-subscriber",
@@ -4618,6 +4620,7 @@ dependencies = [
  "futures-core",
  "pin-project-lite",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]

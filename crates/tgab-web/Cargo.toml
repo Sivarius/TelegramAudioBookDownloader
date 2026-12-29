@@ -8,6 +8,7 @@ anyhow.workspace = true
 askama = "0.14"
 async-trait = "0.1"
 axum = "0.8"
+futures-util = "0.3"
 rust-embed = { version = "8", features = ["debug-embed"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -17,6 +18,7 @@ tgab-store = { path = "../tgab-store" }
 tgab-telegram = { path = "../tgab-telegram" }
 tgab-upload = { path = "../tgab-upload" }
 tokio.workspace = true
+tokio-stream = { version = "0.1", features = ["sync"] }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["registry"] }
 
