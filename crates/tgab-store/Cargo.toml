@@ -3,7 +3,21 @@ name = "tgab-store"
 version.workspace = true
 edition.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
+anyhow.workspace = true
+regex = "1"
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+sqlx.workspace = true
+tgab-store = { path = ".", features = ["test-support"] }
+tokio.workspace = true
 
 [lints]
 workspace = true

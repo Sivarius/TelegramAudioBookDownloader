@@ -1,1 +1,11 @@
+//! `tgab-store`: the only crate that talks to PostgreSQL.
+//!
+//! Exposes [`Db`] — a connection pool bound to one PostgreSQL schema, with embedded migrations
+//! applied on connect — plus a per-test schema harness behind the `test-support` feature.
 
+pub mod db;
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+
+pub use db::{Db, is_valid_schema};
