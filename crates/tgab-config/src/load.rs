@@ -192,8 +192,16 @@ pub fn load_settings(
                 "8080"
             };
             let port_raw = with_default(env_or_db(env, db_values, "PROXY_PORT"), default_port);
-            let port = parse_port("PROXY_PORT", &port_raw)?;
+            let port_value = parse_integer("PROXY_PORT", &port_raw)?;
             let host = env_or_db(env, db_values, "PROXY_HOST");
+            // Legacy rule: an explicit socks5/http proxy needs both host and a positive port.
+            if host.is_empty() || port_value <= 0 {
+                return Err(ConfigError::new(format!(
+                    "PROXY_TYPE={proxy_type} requires PROXY_HOST and PROXY_PORT."
+                )));
+            }
+            let port = u16::try_from(port_value)
+                .map_err(|_| ConfigError::new("PROXY_PORT is out of range"))?;
             let username = non_empty(env_or_db(env, db_values, "PROXY_USERNAME"));
             let password = non_empty(env_or_db(env, db_values, "PROXY_PASSWORD"));
             if proxy_type == "socks5" {
@@ -218,11 +226,18 @@ pub fn load_settings(
     let use_sftp = bool_setting(env, db_values, "USE_SFTP", false);
     let sftp_port_raw = with_default(env_or_db(env, db_values, "SFTP_PORT"), "22");
     let sftp_port = parse_port("SFTP_PORT", &sftp_port_raw)?;
+    let sftp_host = env_or_db(env, db_values, "SFTP_HOST");
+    let sftp_username = env_or_db(env, db_values, "SFTP_USERNAME");
+    if use_sftp && (sftp_host.is_empty() || sftp_username.is_empty()) {
+        return Err(ConfigError::new(
+            "USE_SFTP is enabled but SFTP_HOST/SFTP_USERNAME is empty.",
+        ));
+    }
     let sftp = if use_sftp {
         Some(SftpConfig {
-            host: env_or_db(env, db_values, "SFTP_HOST"),
+            host: sftp_host,
             port: sftp_port,
-            username: env_or_db(env, db_values, "SFTP_USERNAME"),
+            username: sftp_username,
             password: env_or_db(env, db_values, "SFTP_PASSWORD"),
             remote_dir: with_default(env_or_db(env, db_values, "SFTP_REMOTE_DIR"), "/uploads"),
         })
@@ -241,7 +256,9 @@ pub fn load_settings(
         _ => "auto".to_string(),
     };
     let ftps_verify_tls = bool_setting(env, db_values, "FTPS_VERIFY_TLS", true);
-    let ftps_passive_mode = bool_setting(env, db_values, "FTPS_PASSIVE_MODE", true);
+    // Active FTPS transfer mode is not supported by the upload flow; passive
+    // mode is forced on whenever FTPS is enabled (legacy behavior).
+    let ftps_passive_mode = use_ftps || bool_setting(env, db_values, "FTPS_PASSIVE_MODE", true);
     let security_raw = with_default(env_or_db(env, db_values, "FTPS_SECURITY_MODE"), "explicit")
         .to_ascii_lowercase();
     let security_mode = match security_raw.as_str() {
@@ -258,11 +275,23 @@ pub fn load_settings(
         u32::try_from(upload_concurrency_value)
             .map_err(|_| ConfigError::new("FTPS_UPLOAD_CONCURRENCY is out of range"))?
     };
+    let ftps_host = env_or_db(env, db_values, "FTPS_HOST");
+    let ftps_username = env_or_db(env, db_values, "FTPS_USERNAME");
+    if use_ftps && (ftps_host.is_empty() || ftps_username.is_empty()) {
+        return Err(ConfigError::new(
+            "USE_FTPS is enabled but FTPS_HOST/FTPS_USERNAME is empty.",
+        ));
+    }
+    if use_sftp && use_ftps {
+        return Err(ConfigError::new(
+            "USE_SFTP and USE_FTPS cannot be enabled together.",
+        ));
+    }
     let ftps = if use_ftps {
         Some(FtpsConfig {
-            host: env_or_db(env, db_values, "FTPS_HOST"),
+            host: ftps_host,
             port: ftps_port,
-            username: env_or_db(env, db_values, "FTPS_USERNAME"),
+            username: ftps_username,
             password: env_or_db(env, db_values, "FTPS_PASSWORD"),
             remote_dir: with_default(env_or_db(env, db_values, "FTPS_REMOTE_DIR"), "/uploads"),
             encoding,

@@ -379,6 +379,7 @@ fn ftps_config_is_present_only_when_enabled_with_legacy_normalization() {
         &[
             ("USE_FTPS", "1"),
             ("FTPS_HOST", "h"),
+            ("FTPS_USERNAME", "u"),
             ("FTPS_PORT", "2121"),
             ("FTPS_ENCODING", " CP1251 "),
             ("FTPS_VERIFY_TLS", "0"),
@@ -393,7 +394,8 @@ fn ftps_config_is_present_only_when_enabled_with_legacy_normalization() {
     assert_eq!(ftps.port, 2121);
     assert_eq!(ftps.encoding, "cp1251");
     assert!(!ftps.verify_tls);
-    assert!(!ftps.passive_mode);
+    // T3.3: passive mode is forced on whenever FTPS is enabled.
+    assert!(ftps.passive_mode);
     assert_eq!(ftps.security_mode, "implicit");
     assert_eq!(ftps.upload_concurrency, 4);
 
@@ -401,6 +403,7 @@ fn ftps_config_is_present_only_when_enabled_with_legacy_normalization() {
         &[
             ("USE_FTPS", "1"),
             ("FTPS_HOST", "h"),
+            ("FTPS_USERNAME", "u"),
             ("FTPS_ENCODING", "bogus-charset"),
             ("FTPS_SECURITY_MODE", "bogus-mode"),
             ("FTPS_UPLOAD_CONCURRENCY", "0"),
