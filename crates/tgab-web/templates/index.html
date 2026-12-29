@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TeleGaParser UI</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>TeleGaParser</h1>
+      <p class="sub">Авторизация Telegram, выбор канала, скачивание и выгрузка аудио.</p>
+      {% include "partials/control_form.html" %}
+      {% include "partials/status_block.html" %}
+    </div>
+
+    <div class="card">
+      {% include "partials/preview_block.html" %}
+    </div>
+  </div>
+
+  <script type="module" src="/static/js/main.js?v=4"></script>
+</body>
+</html>

@@ -4,15 +4,41 @@
 //! configuration in [`tgab_config::Settings`], both handed in through
 //! [`AppDeps`]. Later phases extend `AppDeps` with the Telegram gateway and
 //! upload/download trait objects as their endpoints land.
+//!
+//! QR login JSON API (T7.8):
+//!
+//! - `POST /api/v1/auth/qr/start` — creates a fresh `LoginFlow` on demand in
+//!   [`AppState`] (replacing any previous flow), polls it once and responds
+//!   `{"status":"waiting","url":"tg://login?token=...","svg":"<svg ...>"}` when
+//!   Telegram issued a token.
+//! - `POST /api/v1/auth/qr/poll` — advances the active flow and returns its
+//!   current `QrPoll` as JSON: `{"status":"waiting"}`, `{"status":"token",`
+//!   `"url":...,"svg":...}`, `{"status":"migrated","dc_id":N}`,
+//!   `{"status":"needs_2fa"}` or
+//!   `{"status":"authorized","user_id":N,"username":...}`.
+//! - `POST /api/v1/auth/qr/password` with `{"password":"..."}` — submits the
+//!   2FA password; responds with the authorized user JSON or HTTP 400 when the
+//!   password is rejected.
+//! - `GET /api/v1/auth/status` — `{"authorized":bool,"user":null|{"user_id":N,`
+//!   `"username":...}}`.
+//!
+//! Poll and password respond `409 Conflict` when no QR flow has been started
+//! (`{"error":"..."}`); upstream Telegram failures respond `502 Bad Gateway`.
 
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::routing::get;
+use axum::http::StatusCode;
+use axum::routing::{get, post};
 use axum::{Json, Router};
+use serde::Deserialize;
 use serde_json::{Value, json};
-use tgab_app::state::AppState;
+use tgab_app::state::{AppState, QrFlowError, QrRpcFactory};
 use tgab_config::Settings;
+use tgab_telegram::gateway::QrPoll;
+use tgab_telegram::grammers_client::GrammersQrRpc;
+use tgab_telegram::login::QrRpc;
+use tgab_telegram::qr::qr_svg;
 
 /// Shared dependencies injected into every route handler.
 #[derive(Clone)]
@@ -31,15 +57,146 @@ impl AppDeps {
 }
 
 /// Builds the application router with every registered route.
+///
+/// When no QR RPC factory has been installed on the state yet, the grammers
+/// production factory derived from `config` is installed so the QR endpoints
+/// work on demand.
 pub fn router(deps: AppDeps) -> Router {
+    if !deps.state.has_qr_factory() {
+        deps.state.set_qr_factory(grammers_qr_factory(&deps.config));
+    }
     Router::new()
         .route("/status", get(status_handler))
+        .route("/api/v1/auth/qr/start", post(qr_start_handler))
+        .route("/api/v1/auth/qr/poll", post(qr_poll_handler))
+        .route("/api/v1/auth/qr/password", post(qr_password_handler))
+        .route("/api/v1/auth/status", get(auth_status_handler))
         .with_state(deps)
+}
+
+/// Builds the production QR RPC factory from resolved settings.
+///
+/// Each call resolves Telegram credentials (explicit settings override or the
+/// compiled-in application credentials) and connects a grammers QR RPC client
+/// on the configured session file. Connection happens on demand when a QR flow
+/// is created (inside a Tokio runtime), never at router construction.
+pub fn grammers_qr_factory(config: &Settings) -> QrRpcFactory {
+    let session_path = config.session_path.clone();
+    let api_id = config.api_id;
+    let api_hash = config.api_hash.clone();
+    Arc::new(move || {
+        let (api_id, api_hash) =
+            tgab_telegram::credentials::try_resolve(api_id, api_hash.as_deref())
+                .map_err(|err| anyhow::anyhow!("{err}"))?;
+        let rpc = GrammersQrRpc::connect_path(&session_path, api_id, api_hash)?;
+        Ok(Box::new(rpc) as Box<dyn QrRpc>)
+    })
 }
 
 /// `GET /status`: legacy status payload plus an additive `status: "ok"` marker.
 async fn status_handler(State(deps): State<AppDeps>) -> Json<Value> {
     Json(status_payload(&deps.state))
+}
+
+/// `POST /api/v1/auth/qr/start`: build a new flow on demand, replacing the old
+/// one, poll it once and return the waiting QR payload.
+async fn qr_start_handler(State(deps): State<AppDeps>) -> (StatusCode, Json<Value>) {
+    match deps.state.start_qr_flow().await {
+        Ok(QrPoll::Token(url)) => match qr_svg(&url) {
+            Ok(svg) => (
+                StatusCode::OK,
+                Json(json!({"status": "waiting", "url": url, "svg": svg})),
+            ),
+            Err(err) => error_json(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+        },
+        Ok(poll) => (StatusCode::OK, Json(qr_poll_json(&poll))),
+        Err(err) => qr_error_response(err),
+    }
+}
+
+/// `POST /api/v1/auth/qr/poll`: advance the active flow and serialize `QrPoll`.
+async fn qr_poll_handler(State(deps): State<AppDeps>) -> (StatusCode, Json<Value>) {
+    match deps.state.poll_qr().await {
+        Ok(QrPoll::Token(url)) => {
+            let mut value = qr_poll_json(&QrPoll::Token(url.clone()));
+            match qr_svg(&url) {
+                Ok(svg) => {
+                    value["svg"] = json!(svg);
+                    (StatusCode::OK, Json(value))
+                }
+                Err(err) => error_json(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+            }
+        }
+        Ok(poll) => (StatusCode::OK, Json(qr_poll_json(&poll))),
+        Err(err) => qr_error_response(err),
+    }
+}
+
+/// JSON body of `POST /api/v1/auth/qr/password`.
+#[derive(Debug, Deserialize)]
+struct PasswordRequest {
+    password: String,
+}
+
+/// `POST /api/v1/auth/qr/password`: submit the 2FA password to the active flow.
+async fn qr_password_handler(
+    State(deps): State<AppDeps>,
+    Json(request): Json<PasswordRequest>,
+) -> (StatusCode, Json<Value>) {
+    match deps.state.submit_qr_password(&request.password).await {
+        Ok(user) => (
+            StatusCode::OK,
+            Json(json!({
+                "status": "authorized",
+                "user_id": user.user_id,
+                "username": user.username,
+            })),
+        ),
+        Err(err) => qr_error_response(err),
+    }
+}
+
+/// `GET /api/v1/auth/status`: `{"authorized": bool, "user": ...}`.
+async fn auth_status_handler(State(deps): State<AppDeps>) -> (StatusCode, Json<Value>) {
+    let (authorized, user) = deps.state.qr_status().await;
+    let user = match user {
+        Some(user) => json!({"user_id": user.user_id, "username": user.username}),
+        None => Value::Null,
+    };
+    (
+        StatusCode::OK,
+        Json(json!({"authorized": authorized, "user": user})),
+    )
+}
+
+/// Serializes a [`QrPoll`] as the JSON payload returned by the poll endpoint.
+pub fn qr_poll_json(poll: &QrPoll) -> Value {
+    match poll {
+        QrPoll::Waiting => json!({"status": "waiting"}),
+        QrPoll::Token(url) => json!({"status": "token", "url": url}),
+        QrPoll::Needs2fa => json!({"status": "needs_2fa"}),
+        QrPoll::Migrated { dc_id } => json!({"status": "migrated", "dc_id": dc_id}),
+        QrPoll::Authorized { user_id, username } => json!({
+            "status": "authorized",
+            "user_id": user_id,
+            "username": username,
+        }),
+    }
+}
+
+fn error_json(status: StatusCode, message: impl Into<String>) -> (StatusCode, Json<Value>) {
+    (status, Json(json!({"error": message.into()})))
+}
+
+fn qr_error_response(err: QrFlowError) -> (StatusCode, Json<Value>) {
+    match err {
+        QrFlowError::NotConfigured => error_json(StatusCode::SERVICE_UNAVAILABLE, err.to_string()),
+        QrFlowError::NotStarted => error_json(StatusCode::CONFLICT, err.to_string()),
+        QrFlowError::Factory(message) | QrFlowError::Flow(message) => {
+            error_json(StatusCode::BAD_GATEWAY, message)
+        }
+        QrFlowError::Password(message) => error_json(StatusCode::BAD_REQUEST, message),
+    }
 }
 
 /// Serializes the legacy `_status_payload()` shape with an extra
