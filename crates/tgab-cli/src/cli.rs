@@ -1,0 +1,30 @@
+//! Command-line interface definition for the `tgab` binary.
+
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+
+use crate::migrate_cli::MigrateSqliteArgs;
+
+/// TGAB — Telegram Audiobook Downloader
+#[derive(Debug, Parser)]
+#[command(name = "tgab", version, about)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Log in to Telegram by scanning a QR code
+    QrLogin {
+        /// Session file path
+        #[arg(long, default_value = "telegram.session")]
+        session: PathBuf,
+        /// Also save the QR code as a PNG image at this path
+        #[arg(long)]
+        png: Option<PathBuf>,
+    },
+    /// Import a legacy 1.x SQLite database into PostgreSQL
+    MigrateSqlite(MigrateSqliteArgs),
+}

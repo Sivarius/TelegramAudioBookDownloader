@@ -2,45 +2,47 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use clap::Parser;
+use tgab_cli::cli::{Cli, Command};
+use tgab_cli::migrate_cli::{MigrateSqliteArgs, execute as execute_migrate_sqlite};
 use tgab_cli::qr_login::{QrLoginOptions, StdioIo, run_qr_login};
 use tgab_telegram::credentials::try_resolve;
 use tgab_telegram::grammers_client::GrammersQrRpc;
 use tgab_telegram::login::LoginFlow;
 
-/// TGAB — Telegram Audiobook Downloader
-#[derive(Debug, Parser)]
-#[command(name = "tgab", version, about)]
-struct Cli {
-    #[command(subcommand)]
-    command: Option<Command>,
-}
-
-#[derive(Debug, Subcommand)]
-enum Command {
-    /// Log in to Telegram by scanning a QR code
-    QrLogin {
-        /// Session file path
-        #[arg(long, default_value = "telegram.session")]
-        session: PathBuf,
-        /// Also save the QR code as a PNG image at this path
-        #[arg(long)]
-        png: Option<PathBuf>,
-    },
-}
-
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         None => ExitCode::SUCCESS,
-        Some(Command::QrLogin { session, png }) => match run_qr_login_cmd(&session, png) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(err) => {
-                eprintln!("error: {err:#}");
-                ExitCode::FAILURE
-            }
-        },
+        Some(Command::QrLogin { session, png }) => {
+            finish(run_qr_login_cmd(&session, png), &mut |_| {})
+        }
+        Some(Command::MigrateSqlite(args)) => finish(run_migrate_sqlite_cmd(args), &mut |line| {
+            println!("{line}");
+        }),
     }
+}
+
+/// Reports success as exit 0, or prints a one-line error and exits 1.
+fn finish(result: Result<Vec<String>>, print: &mut impl FnMut(&str)) -> ExitCode {
+    match result {
+        Ok(lines) => {
+            for line in &lines {
+                print(line);
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            let message = format!("{err:#}").replace(['\n', '\r'], " ");
+            eprintln!("error: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_migrate_sqlite_cmd(args: MigrateSqliteArgs) -> Result<Vec<String>> {
+    let runtime = tokio::runtime::Runtime::new().context("failed to start Tokio runtime")?;
+    runtime.block_on(execute_migrate_sqlite(&args))
 }
 
 fn env_non_empty(name: &str) -> Option<String> {
@@ -62,19 +64,20 @@ fn resolve_api_credentials() -> Result<(i32, String)> {
     try_resolve(api_id, api_hash.as_deref()).map_err(|err| anyhow::anyhow!("{err}"))
 }
 
-fn run_qr_login_cmd(session: &PathBuf, png: Option<PathBuf>) -> Result<()> {
+fn run_qr_login_cmd(session: &PathBuf, png: Option<PathBuf>) -> Result<Vec<String>> {
     let (api_id, api_hash) = resolve_api_credentials()?;
     let runtime = tokio::runtime::Runtime::new().context("failed to start Tokio runtime")?;
     runtime.block_on(async {
         let rpc = GrammersQrRpc::connect_path(session, api_id, api_hash)
             .with_context(|| format!("failed to open session file {}", session.display()))?;
         let mut flow = LoginFlow::new(rpc);
+        // QR login prints through StdioIo inside run_qr_login; no extra lines to report here.
         let mut io = StdioIo;
         let opts = QrLoginOptions {
             png,
             ..QrLoginOptions::default()
         };
         run_qr_login(&mut flow, &mut io, &opts).await?;
-        Ok(())
+        Ok(Vec::new())
     })
 }

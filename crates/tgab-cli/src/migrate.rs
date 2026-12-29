@@ -303,8 +303,70 @@ fn parse_bool(table: &str, row: usize, column: &str, raw: i64) -> Result<bool> {
     }
 }
 
+/// Validates every legacy row's timestamps and booleans without touching PostgreSQL.
+///
+/// Uses the same parsers and error messages as [`import_legacy`], so a dry-run reports exactly
+/// the row conversion errors a real import would hit.
+pub fn validate_legacy(data: &LegacyData) -> Result<()> {
+    {
+        const TABLE: &str = "app_settings";
+        for (idx, row) in data.app_settings.iter().enumerate() {
+            parse_timestamp(TABLE, idx, "updated_at", &row.updated_at)?;
+        }
+    }
+    {
+        const TABLE: &str = "downloads";
+        for (idx, row) in data.downloads.iter().enumerate() {
+            parse_timestamp(TABLE, idx, "downloaded_at", &row.downloaded_at)?;
+        }
+    }
+    {
+        const TABLE: &str = "channel_state";
+        for (idx, row) in data.channel_state.iter().enumerate() {
+            parse_timestamp(TABLE, idx, "updated_at", &row.updated_at)?;
+        }
+    }
+    {
+        const TABLE: &str = "remote_uploads";
+        for (idx, row) in data.remote_uploads.iter().enumerate() {
+            parse_timestamp(TABLE, idx, "uploaded_at", &row.uploaded_at)?;
+        }
+    }
+    {
+        const TABLE: &str = "local_file_meta";
+        for (idx, row) in data.local_file_meta.iter().enumerate() {
+            parse_timestamp(TABLE, idx, "updated_at", &row.updated_at)?;
+        }
+    }
+    {
+        const TABLE: &str = "channel_preferences";
+        for (idx, row) in data.channel_preferences.iter().enumerate() {
+            parse_bool(TABLE, idx, "check_new", row.check_new)?;
+            parse_bool(TABLE, idx, "auto_download", row.auto_download)?;
+            parse_bool(TABLE, idx, "auto_sftp", row.auto_sftp)?;
+            parse_bool(TABLE, idx, "auto_ftps", row.auto_ftps)?;
+            parse_bool(TABLE, idx, "cleanup_local", row.cleanup_local)?;
+            parse_bool(TABLE, idx, "has_new_audio", row.has_new_audio)?;
+            parse_optional_timestamp(
+                TABLE,
+                idx,
+                "last_checked_at",
+                row.last_checked_at.as_deref(),
+            )?;
+            parse_timestamp(TABLE, idx, "updated_at", &row.updated_at)?;
+        }
+    }
+    {
+        const TABLE: &str = "remote_listing_cache";
+        for (idx, row) in data.remote_listing_cache.iter().enumerate() {
+            parse_timestamp(TABLE, idx, "updated_at", &row.updated_at)?;
+        }
+    }
+    Ok(())
+}
+
 /// Distinct legacy primary-key counts per table (duplicates within the legacy data collapse).
-fn expected_row_counts(data: &LegacyData) -> [(&'static str, u64); 7] {
+pub fn unique_row_counts(data: &LegacyData) -> [(&'static str, u64); 7] {
     let app_settings = data
         .app_settings
         .iter()
@@ -369,7 +431,7 @@ async fn import_legacy_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     data: &LegacyData,
 ) -> Result<ImportReport> {
-    let expected = expected_row_counts(data);
+    let expected = unique_row_counts(data);
     let mut report = ImportReport::default();
 
     // app_settings: upsert
