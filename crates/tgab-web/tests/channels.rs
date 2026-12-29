@@ -637,7 +637,7 @@ async fn channels_status_refresh_validation_error_returns_400_and_keeps_toggle()
         json,
         json!({
             "ok": false,
-            "message": "Заполните API_ID, API_HASH и PHONE.",
+            "message": "Заполните API_ID и API_HASH.",
             "items": []
         })
     );
@@ -871,7 +871,7 @@ async fn channels_preferences_update_rejects_validation_errors_and_blank_ref() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
         json,
-        json!({"ok": false, "message": "Заполните API_ID, API_HASH и PHONE."})
+        json!({"ok": false, "message": "Заполните API_ID и API_HASH."})
     );
     assert!(
         PreferencesRepo::new(h.db.db())
@@ -922,7 +922,7 @@ async fn suggest_new_range_validation_error_returns_400() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
         json,
-        json!({"ok": false, "message": "Заполните API_ID, API_HASH и PHONE."})
+        json!({"ok": false, "message": "Заполните API_ID и API_HASH."})
     );
 }
 

@@ -311,7 +311,7 @@ async fn check_sftp_validation_error_rerenders_without_saving() {
 
     let (status, content_type, html) = post(app, "/check_sftp", "api_id=&api_hash=h&phone=1").await;
     assert_html_ok(status, &content_type);
-    assert!(html.contains("Заполните API_ID, API_HASH и PHONE."));
+    assert!(html.contains("Заполните API_ID и API_HASH."));
     assert!(
         checks.calls().is_empty(),
         "checks must not run on validation errors"

@@ -46,8 +46,8 @@ pub const START_MESSAGE: &str = "Загрузчик запущен (manual).";
 /// (legacy `_start_worker` status message for `source="manual"`).
 pub const DOWNLOAD_STARTED_MESSAGE: &str = "Скачивание запущено (manual).";
 
-/// Error message when Telegram credentials are missing.
-pub const ERR_MISSING_CREDENTIALS: &str = "Заполните API_ID, API_HASH и PHONE.";
+/// Error message when `API_ID` or `API_HASH` is missing from the settings form.
+pub const ERR_MISSING_CREDENTIALS: &str = "Заполните API_ID и API_HASH.";
 /// Error message when the channel is required but empty.
 pub const ERR_MISSING_CHANNEL: &str = "Заполните CHANNEL_ID.";
 /// Error message when `API_ID` is not a positive integer.
@@ -330,24 +330,18 @@ pub fn form_from_request(
 /// `app_host`, `app_port`, `open_browser`, `log_level`) keep the loader
 /// defaults; the running configuration is not replaced by this value.
 pub fn build_settings(form: &FormView, require_channel: bool) -> Result<Settings, String> {
-    // QR login no longer asks for a phone number, and API credentials fall back
-    // to the built-in app credentials when the settings form leaves them blank.
+    // Telegram app credentials are not embedded in release builds: the user
+    // supplies both API_ID and API_HASH in the settings form (stored in
+    // PostgreSQL `app_settings`).
     let (api_id, api_hash) = if form.api_id.trim().is_empty() || form.api_hash.trim().is_empty() {
-        if form.api_id.trim().is_empty() && form.api_hash.trim().is_empty() {
-            match tgab_telegram::credentials::try_resolve(None, None) {
-                Ok((id, hash)) => (id, hash),
-                Err(_) => return Err(ERR_MISSING_CREDENTIALS.to_string()),
-            }
-        } else {
-            return Err(ERR_MISSING_CREDENTIALS.to_string());
-        }
+        return Err(ERR_MISSING_CREDENTIALS.to_string());
     } else {
         let api_id_value = safe_int(&form.api_id, 0);
         if api_id_value <= 0 {
             return Err(ERR_INVALID_API_ID.to_string());
         }
         let api_id = i32::try_from(api_id_value).map_err(|_| ERR_INVALID_API_ID.to_string())?;
-        (api_id, form.api_hash.clone())
+        (api_id, form.api_hash.trim().to_string())
     };
     if require_channel && form.channel_id.is_empty() {
         return Err(ERR_MISSING_CHANNEL.to_string());
@@ -759,6 +753,11 @@ pub async fn start_handler(State(deps): State<AppDeps>, body: String) -> Respons
         Ok(settings) => settings,
         Err(message) => return render_index(&deps, form, message),
     };
+    if let (Some(id), Some(hash)) = (settings.api_id, settings.api_hash.clone()) {
+        if let Ok(mut guard) = deps.credentials.write() {
+            *guard = Some((id, hash));
+        }
+    }
 
     let mut entries = settings_entries(&form, &settings);
     entries.push(remember_me_entry(form.remember_me));

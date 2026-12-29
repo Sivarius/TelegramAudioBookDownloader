@@ -8,8 +8,8 @@ PostgreSQL вместо SQLite, вход в Telegram по QR-коду, нати�
 
 ## Возможности
 
-- Вход в Telegram по QR-коду (встроенные API-учётные данные приложения + переопределение
-  через окружение/настройки), без ввода телефона и кода.
+- Вход в Telegram по QR-коду (API_ID/API_HASH указываются в настройках, вкладка «Вход»,
+  или через окружение), без ввода телефона и кода.
 - Просмотр сообщений канала с фильтрацией по аудио/голосовым, предпросмотр, выборочная
   или массовая загрузка.
 - Докачка (resume), конкурентные загрузки с понижением при `FloodWait`.
@@ -77,17 +77,19 @@ cargo build --release -p tgab-cli                            # Linux/Docker: в�
 cargo build --release -p tgab-cli --features embedded-pg     # Windows: встроенный PostgreSQL
 ```
 
-Инструментарий закреплён в `rust-toolchain.toml`. Встроенные API-учётные данные Telegram
-регистрирует мейнтейнер в `my.telegram.org` (см.
-[`docs/adr/0002-grammers-and-qr-login.md`](docs/adr/0002-grammers-and-qr-login.md)); пока
-значения не зашиты в исходники, они задаются на этапе компиляции:
+Инструментарий закреплён в `rust-toolchain.toml`. Официальные сборки **не содержат**
+встроенных API-учётных данных Telegram: укажите свои `API_ID`/`API_HASH` в настройках
+приложения (вкладка «Вход», сохраняются в PostgreSQL `app_settings`) или через
+`API_ID`/`API_HASH`/`TGAB_API_ID`/`TGAB_API_HASH`. Данные выдаются бесплатно в
+`my.telegram.org` → API development tools. Если вы собираете клон для себя, значения можно
+зашить на этапе компиляции (см.
+[`docs/adr/0002-grammers-and-qr-login.md`](docs/adr/0002-grammers-and-qr-login.md)):
 
 ```bash
 TGAB_BUILTIN_API_ID=12345 TGAB_BUILTIN_API_HASH=abc... cargo build --release -p tgab-cli
 ```
 
-Без встроенных значений нужен override `API_ID`/`API_HASH` (настройки/окружение) или
-`TGAB_API_ID`/`TGAB_API_HASH`, иначе запуск завершается ошибкой
+Без значений в настройках/окружении и без встроенных при сборке запуск завершается ошибкой
 `built-in Telegram app credentials not configured`.
 
 ## Быстрый старт: Docker (встроенный PostgreSQL)
@@ -173,8 +175,8 @@ curl -s http://localhost:8080/status
   `use_qr_login`. Вход из браузера появится в редизайне интерфейса; до него используйте
   CLI или `/api/v1/auth/qr/*`.
 
-Пользовательские `API_ID`/`API_HASH` (или `TGAB_API_ID`/`TGAB_API_HASH`) имеют приоритет
-над встроенными учётными данными и поддерживаются для self-hosting.
+Пользовательские `API_ID`/`API_HASH` из настроек (вкладка «Вход» веб-интерфейса) или
+`TGAB_API_ID`/`TGAB_API_HASH` используются для self-hosting.
 
 ## Веб-интерфейс (текущий parity-UI)
 
@@ -195,7 +197,7 @@ curl -s http://localhost:8080/status
 
 | Переменная | По умолчанию | Описание |
 |---|---|---|
-| `API_ID` | — | Telegram API ID из my.telegram.org; не обязателен при встроенных учётных данных |
+| `API_ID` | — | Telegram API ID из my.telegram.org (обязателен, если не задан в настройках/сборке) |
 | `API_HASH` | — | Telegram API Hash |
 | `PHONE` | — | не используется в v2 (вход по QR-коду); ключ остался в `.env.example` от 1.x |
 | `CHANNEL_ID` | — | канал по умолчанию: `@username` или `-100...` |

@@ -54,6 +54,11 @@ use tgab_telegram::grammers_client::GrammersQrRpc;
 use tgab_telegram::login::QrRpc;
 use tgab_telegram::qr::qr_svg;
 
+/// Telegram API credentials (`api_id`, `api_hash`) shared between the settings
+/// form handler and the QR RPC factory, so credentials entered in the running
+/// UI take effect for QR login without a restart.
+pub type SharedCredentials = Arc<std::sync::RwLock<Option<(i32, String)>>>;
+
 /// Shared dependencies injected into every route handler.
 #[derive(Clone)]
 pub struct AppDeps {
@@ -61,6 +66,10 @@ pub struct AppDeps {
     pub state: Arc<AppState>,
     /// Resolved application configuration.
     pub config: Settings,
+    /// Telegram API credentials entered in the running UI and persisted to
+    /// `app_settings` (updated by `POST /start`). `None` until the user supplies
+    /// both `API_ID` and `API_HASH`.
+    pub credentials: SharedCredentials,
     /// Debug log path and tracing filter toggle (`/debug_logs`, `/debug_mode`).
     pub debug: debug::DebugController,
     /// Optional `app_settings` persistence for the root page settings form
@@ -107,9 +116,14 @@ impl AppDeps {
     pub fn new(state: Arc<AppState>, config: Settings) -> Self {
         let debug = debug::DebugController::new(debug::default_debug_log_path(&config));
         let stop_controls = Arc::new(StopControls::new(Arc::clone(&state)));
+        let initial_credentials = match (config.api_id, config.api_hash.clone()) {
+            (Some(id), Some(hash)) if id > 0 && !hash.trim().is_empty() => Some((id, hash)),
+            _ => None,
+        };
         Self {
             state,
             config,
+            credentials: Arc::new(std::sync::RwLock::new(initial_credentials)),
             debug,
             settings_store: None,
             connection_checks: None,
@@ -199,7 +213,10 @@ impl AppDeps {
 /// work on demand.
 pub fn router(deps: AppDeps) -> Router {
     if !deps.state.has_qr_factory() {
-        deps.state.set_qr_factory(grammers_qr_factory(&deps.config));
+        deps.state.set_qr_factory(grammers_qr_factory(
+            &deps.config,
+            Arc::clone(&deps.credentials),
+        ));
     }
     Router::new()
         .route("/", get(forms::index_handler))
@@ -251,15 +268,18 @@ pub fn router(deps: AppDeps) -> Router {
 /// compiled-in application credentials) and connects a grammers QR RPC client
 /// on the configured session file. Connection happens on demand when a QR flow
 /// is created (inside a Tokio runtime), never at router construction.
-pub fn grammers_qr_factory(config: &Settings) -> QrRpcFactory {
+pub fn grammers_qr_factory(config: &Settings, credentials: SharedCredentials) -> QrRpcFactory {
     let session_path = config.session_path.clone();
     let api_id = config.api_id;
     let api_hash = config.api_hash.clone();
     let proxy = config.proxy.clone();
     Arc::new(move || {
-        let (api_id, api_hash) =
-            tgab_telegram::credentials::try_resolve(api_id, api_hash.as_deref())
-                .map_err(|err| anyhow::anyhow!("{err}"))?;
+        let live = credentials.read().ok().and_then(|guard| guard.clone());
+        let (api_id, api_hash) = match live {
+            Some((id, hash)) => (id, hash),
+            None => tgab_telegram::credentials::try_resolve(api_id, api_hash.as_deref())
+                .map_err(|err| anyhow::anyhow!("{err}"))?,
+        };
         // Pass the configured proxy so a PROXY_TYPE=http/mtproxy config fails
         // here with its TransportError message instead of connecting directly.
         let rpc = GrammersQrRpc::connect_path_with_proxy(&session_path, api_id, api_hash, &proxy)?;

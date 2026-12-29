@@ -2,8 +2,6 @@
         <form method="post" action="/authorize" id="control-form">
           <div class="s-head"><h2>Настройки</h2><span class="pill ok" id="save-pill" style="height:22px;font-size:11px">сохранено</span></div>
 
-          <input type="hidden" name="api_id" value="{{ form.api_id }}">
-          <input type="hidden" name="api_hash" value="{{ form.api_hash }}">
           <input type="hidden" name="phone" value="{{ form.phone }}">
           <input type="hidden" name="code" value="{{ form.code }}">
           <input type="hidden" name="password" value="{{ form.password }}">
@@ -115,6 +113,25 @@
           </div>
 
           <div id="tab-telegram" class="tab-panel">
+            <div class="section-label">API-данные приложения</div>
+            <div class="two">
+              <div class="field">
+                <div class="label-row">
+                  <label>API_ID</label>
+                  <span class="help" tabindex="0" data-tip="Числовой ID приложения с my.telegram.org → API development tools.">?</span>
+                </div>
+                <input id="api_id" name="api_id" value="{{ form.api_id }}" inputmode="numeric" placeholder="1234567" autocomplete="off" required>
+              </div>
+              <div class="field">
+                <div class="label-row">
+                  <label>API_HASH</label>
+                  <span class="help" tabindex="0" data-tip="Хэш приложения с my.telegram.org. Хранится в PostgreSQL (app_settings).">?</span>
+                </div>
+                <input id="api_hash" name="api_hash" type="password" value="{{ form.api_hash }}" placeholder="32 символа" autocomplete="off" required>
+              </div>
+            </div>
+            <div class="small-note">Свои API_ID и API_HASH получите на my.telegram.org → API development tools (они не вшиты в бинарник и сохраняются в настройках).</div>
+
             <div class="section-label">Сессия Telegram</div>
             <div class="auth-ok" id="auth-ok">
               <span class="av" id="auth-avatar">T</span>
@@ -139,7 +156,7 @@
                 <input type="password" id="qr-password-input" placeholder="Пароль 2FA" autocomplete="off">
                 <button class="btn sm primary" type="button" id="qr-password-btn">Подтвердить</button>
               </div>
-              <div class="small-note">Вход только по QR-коду: API_ID/API_HASH встроены в бинарник, номер телефона и SMS-код не нужны.</div>
+              <div class="small-note">Вход только по QR-коду: после сохранения API_ID/API_HASH нажмите «Получить QR-код».</div>
             </div>
 
             <div class="section-label">Прокси</div>

@@ -322,7 +322,7 @@ mod build_settings_tests {
     fn missing_credentials_errors_like_legacy() {
         let form = form_from_pairs(&[("api_id", ""), ("api_hash", "abc"), ("phone", "+7999")]);
         let err = build_settings(&form, true).expect_err("missing api_id");
-        assert_eq!(err, "Заполните API_ID, API_HASH и PHONE.");
+        assert_eq!(err, "Заполните API_ID и API_HASH.");
     }
 
     #[test]
@@ -940,7 +940,7 @@ async fn start_form_validation_error_rerenders_form_with_http_200() {
 
     assert_eq!(status, StatusCode::OK);
     assert!(content_type.starts_with("text/html"));
-    assert!(html.contains("Заполните API_ID, API_HASH и PHONE."));
+    assert!(html.contains("Заполните API_ID и API_HASH."));
     assert!(html.contains("id=\"result-banner\" class=\"result-banner show\""));
     assert!(store.snapshot().is_empty(), "invalid form must not persist");
     assert!(!state.status().running, "invalid form must not start");

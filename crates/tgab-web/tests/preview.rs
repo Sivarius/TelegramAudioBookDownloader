@@ -366,7 +366,7 @@ async fn preview_post_validation_error_renders_form_without_calling_provider() {
     )
     .await;
     assert_html_ok(status, &content_type);
-    assert!(html.contains("Заполните API_ID, API_HASH и PHONE."));
+    assert!(html.contains("Заполните API_ID и API_HASH."));
     assert_eq!(provider.preview_calls(), 0);
     assert!(
         store.snapshot().is_empty(),
@@ -478,7 +478,7 @@ async fn preview_ftps_post_validation_error_renders_form() {
     let (status, content_type, html) =
         post(&app, "/preview_ftps", "api_id=&api_hash=x&phone=%2B1").await;
     assert_html_ok(status, &content_type);
-    assert!(html.contains("Заполните API_ID, API_HASH и PHONE."));
+    assert!(html.contains("Заполните API_ID и API_HASH."));
     assert_eq!(provider.ftps_calls(), 0);
 }
 
