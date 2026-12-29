@@ -1,5 +1,6 @@
 //! Library part of the `tgab` binary: subcommands factored into testable modules.
 
+pub mod bootstrap;
 pub mod cli;
 pub mod doctor;
 pub mod embedded_pg;

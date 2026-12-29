@@ -16,8 +16,9 @@ use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tgab_app::state::{AppState, QrRpcFactory};
-use tgab_config::{ProxyConfig, Settings};
+use tgab_config::{MtProxyEndpoint, MtProxySecretKind, ProxyConfig, Settings};
 use tgab_telegram::login::{AuthorizedUser, LoginToken, QrRpc};
+use tgab_telegram::transport::TransportError;
 use tgab_web::{AppDeps, router};
 use tower::ServiceExt;
 
@@ -478,4 +479,62 @@ async fn qr_poll_reports_upstream_errors_as_bad_gateway() {
 
     // The flow stays installed and usable after an upstream error.
     assert_eq!(poll(&app).await, json!({"status": "waiting"}));
+}
+
+/// T4.12: the production QR factory passes `Settings.proxy` to grammers, so a
+/// configured HTTP proxy fails the QR start with its `TransportError` message
+/// instead of silently connecting directly.
+#[tokio::test]
+async fn qr_start_reports_transport_error_for_http_proxy_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let session_path = dir.path().join("telegram.session");
+    let mut settings = test_settings();
+    settings.session_path = session_path.clone();
+    settings.proxy = ProxyConfig::Http {
+        host: "127.0.0.1".to_string(),
+        port: 8080,
+        username: None,
+        password: None,
+    };
+    let app = router(AppDeps::new(Arc::new(AppState::new()), settings));
+
+    let (status, _, json) = call(&app, Method::POST, "/api/v1/auth/qr/start", None).await;
+
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(json["error"], TransportError::HttpUnsupported.to_string());
+    assert!(
+        !session_path.exists(),
+        "the QR factory must not open a session when the proxy is rejected"
+    );
+}
+
+/// T4.12: `PROXY_TYPE=mtproxy` reaches the constructor and fails with the
+/// sidecar hint instead of connecting directly.
+#[tokio::test]
+async fn qr_start_reports_transport_error_for_mtproxy_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let session_path = dir.path().join("telegram.session");
+    let secret = "0123456789abcdef0123456789abcdef";
+    let mut settings = test_settings();
+    settings.session_path = session_path.clone();
+    settings.proxy = ProxyConfig::MtProxy {
+        link: format!("server=proxy.example.com&port=443&secret={secret}"),
+        endpoint: MtProxyEndpoint {
+            host: "proxy.example.com".to_string(),
+            port: 443,
+            secret: secret.to_string(),
+            kind: MtProxySecretKind::Plain,
+            raw_secret: secret.to_string(),
+        },
+    };
+    let app = router(AppDeps::new(Arc::new(AppState::new()), settings));
+
+    let (status, _, json) = call(&app, Method::POST, "/api/v1/auth/qr/start", None).await;
+
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        json["error"],
+        TransportError::MtProxySidecarRequired.to_string()
+    );
+    assert!(!session_path.exists());
 }

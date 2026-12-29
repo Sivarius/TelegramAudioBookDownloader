@@ -153,6 +153,29 @@ SenderPool::with_configuration(session, api_id, params)
   rejection paths with their sidecar hints, plus an env → `ProxyConfig` →
   `ConnectionParams` round trip through `tgab_config::load_settings`.
 
+### Call-site wiring (T4.12)
+
+- `crates/tgab-cli/src/bootstrap.rs` is the shared startup path for Telegram
+  clients. `load_settings_from_env_and_db` calls `tgab_config::load_settings`
+  with the process environment and, when `DATABASE_URL` is set, the PostgreSQL
+  `app_settings` table (environment wins per key). A configured database that
+  cannot be read is a startup error rather than an env-only fallback, because
+  `app_settings` may carry `PROXY_TYPE`. `ensure_proxy_supported` runs
+  `transport::proxy_url` before credentials, the session file or any network
+  work, so `PROXY_TYPE=http` / `mtproxy` fail startup with the `TransportError`
+  message. `connect_qr_rpc` / `open_qr_rpc` pass `&settings.proxy` to
+  `GrammersQrRpc::connect_path_with_proxy`; `connect_gateway` does the same for
+  `GrammersGateway::connect_path_with_proxy`.
+- `tgab qr-login` (`crates/tgab-cli/src/main.rs`) goes through `bootstrap::open_qr_rpc`.
+- The web app-level QR factory (`tgab_web::grammers_qr_factory`) passes
+  `config.proxy` to `GrammersQrRpc::connect_path_with_proxy`; an unsupported
+  proxy surfaces as `502 Bad Gateway` carrying the `TransportError` message on
+  `POST /api/v1/auth/qr/start`.
+- Tests: `crates/tgab-cli/tests/proxy_wiring.rs` (recording connector, real
+  grammers constructor, binary startup for http/mtproxy/socks5, DB-sourced
+  settings) and `crates/tgab-web/tests/qr.rs` (QR start returns the
+  `TransportError` message for http/mtproxy configs).
+
 ## Sidecar fallback (Docker) and remaining gaps
 
 - **HTTP CONNECT:** run a local HTTP→SOCKS5 bridge sidecar (e.g. `gost` or any
