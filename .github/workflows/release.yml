@@ -70,6 +70,10 @@ jobs:
           echo "C:/Program Files (x86)/Inno Setup 6" >> "$GITHUB_PATH"
       - name: Build installer (iscc)
         shell: bash
+        env:
+          # Git Bash would rewrite `/D...` into a Windows path, so iscc sees a
+          # second "script filename". Disable MSYS argument conversion.
+          MSYS2_ARG_CONV_EXCL: "*"
         run: |
           set -euo pipefail
           iscc "/DMyAppVersion=${VERSION}" scripts/install/tgab.iss
