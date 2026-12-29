@@ -4,6 +4,15 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+axum = "0.8"
+serde_json.workspace = true
+tgab-app = { path = "../tgab-app" }
+tgab-config = { path = "../tgab-config" }
+tokio.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
 
 [lints]
 workspace = true
