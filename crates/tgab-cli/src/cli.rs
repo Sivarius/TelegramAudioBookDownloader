@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
+use crate::doctor::DoctorArgs;
 use crate::migrate_cli::MigrateSqliteArgs;
 
 /// TGAB — Telegram Audiobook Downloader
@@ -27,4 +28,6 @@ pub enum Command {
     },
     /// Import a legacy 1.x SQLite database into PostgreSQL
     MigrateSqlite(MigrateSqliteArgs),
+    /// Check PostgreSQL, settings migration warnings, and the Telegram session
+    Doctor(DoctorArgs),
 }

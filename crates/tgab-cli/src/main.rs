@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use clap::Parser;
 use tgab_cli::cli::{Cli, Command};
+use tgab_cli::doctor::{DoctorArgs, execute as execute_doctor};
 use tgab_cli::migrate_cli::{MigrateSqliteArgs, execute as execute_migrate_sqlite};
 use tgab_cli::qr_login::{QrLoginOptions, StdioIo, run_qr_login};
 use tgab_telegram::credentials::try_resolve;
@@ -20,6 +21,34 @@ fn main() -> ExitCode {
         Some(Command::MigrateSqlite(args)) => finish(run_migrate_sqlite_cmd(args), &mut |line| {
             println!("{line}");
         }),
+        Some(Command::Doctor(args)) => run_doctor_cmd(args),
+    }
+}
+
+fn run_doctor_cmd(args: DoctorArgs) -> ExitCode {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            eprintln!("error: failed to start Tokio runtime: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(execute_doctor(&args)) {
+        Ok(report) => {
+            for line in &report.lines {
+                println!("{line}");
+            }
+            if report.healthy {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(err) => {
+            let message = format!("{err:#}").replace(['\n', '\r'], " ");
+            eprintln!("error: {message}");
+            ExitCode::FAILURE
+        }
     }
 }
 

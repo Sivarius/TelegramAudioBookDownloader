@@ -117,6 +117,18 @@ impl FileSession {
         &self.path
     }
 
+    /// Whether the home data center holds an authentication key.
+    ///
+    /// A freshly created session has no auth keys; after a successful login the
+    /// home DC option stores one.
+    pub fn is_home_dc_authorized(&self) -> Result<bool, SessionError> {
+        let state = self.state.lock().map_err(|_| SessionError::Poisoned)?;
+        Ok(state
+            .dc_options
+            .get(&state.home_dc)
+            .is_some_and(|option| option.auth_key.is_some()))
+    }
+
     fn update<F>(&self, mutate: F) -> Result<(), SessionError>
     where
         F: FnOnce(&mut SessionState),

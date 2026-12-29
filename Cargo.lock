@@ -4380,6 +4380,7 @@ dependencies = [
  "image",
  "qrcode",
  "rusqlite",
+ "serde_json",
  "sqlx",
  "tempfile",
  "tgab-store",
