@@ -4997,6 +4997,7 @@ version = "2.0.0-dev.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "axum",
  "chrono",
  "clap",
  "image",
@@ -5006,10 +5007,15 @@ dependencies = [
  "serde_json",
  "sqlx 0.8.6",
  "tempfile",
+ "tgab-app",
  "tgab-config",
  "tgab-store",
  "tgab-telegram",
+ "tgab-web",
  "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 
@@ -5111,6 +5117,7 @@ dependencies = [
  "tgab-upload",
  "tokio",
  "tokio-stream",
+ "tokio-util",
  "tower",
  "tracing",
  "tracing-subscriber",

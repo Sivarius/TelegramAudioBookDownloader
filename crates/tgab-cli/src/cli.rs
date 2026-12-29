@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 
 use crate::doctor::DoctorArgs;
 use crate::migrate_cli::MigrateSqliteArgs;
+use crate::serve::ServeArgs;
 
 /// TGAB — Telegram Audiobook Downloader
 #[derive(Debug, Parser)]
@@ -30,4 +31,6 @@ pub enum Command {
     MigrateSqlite(MigrateSqliteArgs),
     /// Check PostgreSQL, settings migration warnings, and the Telegram session
     Doctor(DoctorArgs),
+    /// Serve the embedded web UI
+    Serve(ServeArgs),
 }

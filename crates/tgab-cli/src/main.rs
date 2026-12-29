@@ -8,6 +8,7 @@ use tgab_cli::cli::{Cli, Command};
 use tgab_cli::doctor::{DoctorArgs, execute as execute_doctor};
 use tgab_cli::migrate_cli::{MigrateSqliteArgs, execute as execute_migrate_sqlite};
 use tgab_cli::qr_login::{QrLoginOptions, StdioIo, run_qr_login};
+use tgab_cli::serve::{ServeArgs, execute as execute_serve};
 use tgab_telegram::login::LoginFlow;
 
 fn main() -> ExitCode {
@@ -21,6 +22,25 @@ fn main() -> ExitCode {
             println!("{line}");
         }),
         Some(Command::Doctor(args)) => run_doctor_cmd(args),
+        Some(Command::Serve(args)) => run_serve_cmd(args),
+    }
+}
+
+fn run_serve_cmd(args: ServeArgs) -> ExitCode {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            eprintln!("error: failed to start Tokio runtime: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(execute_serve(&args)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            let message = format!("{err:#}").replace(['\n', '\r'], " ");
+            eprintln!("error: {message}");
+            ExitCode::FAILURE
+        }
     }
 }
 

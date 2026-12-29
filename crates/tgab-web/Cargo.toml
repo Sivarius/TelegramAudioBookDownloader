@@ -20,6 +20,7 @@ tgab-upload = { path = "../tgab-upload" }
 tgab-updater = { path = "../tgab-updater" }
 tokio.workspace = true
 tokio-stream = { version = "0.1", features = ["sync"] }
+tokio-util = "0.7"
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["registry"] }
 

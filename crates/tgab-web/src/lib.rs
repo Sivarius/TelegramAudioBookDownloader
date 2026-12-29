@@ -97,6 +97,9 @@ pub struct AppDeps {
     /// Supervisor of the download/upload workers and the auto-check scheduler,
     /// shared by the action endpoints (`POST /stop_server`, `POST /stop_download`).
     pub stop_controls: Arc<StopControls>,
+    /// Cancelled by `POST /stop_server`; `tgab serve` awaits it for graceful
+    /// shutdown (tests use the default never-cancelled token).
+    pub shutdown: tokio_util::sync::CancellationToken,
 }
 
 impl AppDeps {
@@ -118,6 +121,7 @@ impl AppDeps {
             db: None,
             telegram_gateway: None,
             stop_controls,
+            shutdown: tokio_util::sync::CancellationToken::new(),
         }
     }
 
@@ -177,6 +181,13 @@ impl AppDeps {
     /// Replaces the stop controls supervising the workers and scheduler.
     pub fn with_stop_controls(mut self, stop_controls: Arc<StopControls>) -> Self {
         self.stop_controls = stop_controls;
+        self
+    }
+
+    /// Installs the shutdown token cancelled by `POST /stop_server`; the
+    /// `tgab serve` binary awaits it for graceful process shutdown.
+    pub fn with_shutdown(mut self, shutdown: tokio_util::sync::CancellationToken) -> Self {
+        self.shutdown = shutdown;
         self
     }
 }

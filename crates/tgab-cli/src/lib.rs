@@ -7,3 +7,4 @@ pub mod embedded_pg;
 pub mod migrate;
 pub mod migrate_cli;
 pub mod qr_login;
+pub mod serve;

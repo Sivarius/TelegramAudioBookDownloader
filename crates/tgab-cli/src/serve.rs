@@ -1,0 +1,435 @@
+//! `tgab serve`: single-binary web UI backed by the axum parity router
+//! (plan task T7.11).
+//!
+//! Startup sequence:
+//!
+//! 1. resolve `DATABASE_URL` / `DB_SCHEMA`, connect PostgreSQL and load
+//!    [`Settings`] with the legacy environment-over-`app_settings` precedence;
+//! 2. install a `tracing` subscriber with a reloadable `EnvFilter` and wire its
+//!    handle into [`DebugController`] for `POST /debug_mode`;
+//! 3. build the runtime dependencies ([`AppDeps`]) — settings store, database,
+//!    Telegram gateway (when credentials/session allow) and the shutdown token;
+//! 4. start the background workers: the upload worker always, the download
+//!    worker plus the auto-check scheduler when a Telegram gateway is available;
+//! 5. bind the HTTP listener, optionally open the system browser (legacy 1.5s
+//!    delay) and serve the router until Ctrl-C or `POST /stop_server` cancels
+//!    the shutdown token; then stop the workers again.
+//!
+//! Browser opening precedence: `--no-open` disables it, `--open-browser`
+//! enables it, otherwise `Settings::open_browser` (`OPEN_BROWSER`, default
+//! true) wins.
+
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow, bail};
+use clap::Args;
+use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
+use tracing::{info, warn};
+
+use tgab_app::download::DownloadWorker;
+use tgab_app::scheduler::SchedulerConfig;
+use tgab_app::state::AppState;
+use tgab_app::stop::StopControls;
+use tgab_app::upload_worker::UploadWorker;
+use tgab_config::{Settings, load_settings};
+use tgab_store::preferences_repo::PreferencesRepo;
+use tgab_store::settings_repo::SettingsRepo;
+use tgab_store::{Db, is_valid_schema};
+use tgab_telegram::gateway::TelegramGateway;
+use tgab_web::debug::{DebugController, FilterReloadHandle, default_debug_log_path};
+use tgab_web::{AppDeps, router as web_router};
+
+use crate::bootstrap::{connect_gateway, database_target};
+
+/// Legacy initial idle message (`web/runtime.py` `worker_status["message"]`).
+pub const INITIAL_IDLE_MESSAGE: &str = "Ожидание запуска.";
+
+/// Delay before opening the system browser so the listener is ready (legacy
+/// `threading.Timer(1.5, ...)`).
+pub const BROWSER_OPEN_DELAY: Duration = Duration::from_millis(1500);
+
+/// Arguments of `tgab serve`.
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct ServeArgs {
+    /// Bind host (defaults to `APP_HOST` or `127.0.0.1`)
+    #[arg(long, value_name = "HOST")]
+    pub host: Option<String>,
+    /// Bind port (defaults to `APP_PORT` or `8080`)
+    #[arg(long, value_name = "PORT")]
+    pub port: Option<u16>,
+    /// Open the web UI in the system browser (overrides `OPEN_BROWSER=0`)
+    #[arg(long, conflicts_with = "no_open")]
+    pub open_browser: bool,
+    /// Do not open the web UI in the system browser
+    #[arg(long)]
+    pub no_open: bool,
+}
+
+/// Resolved listen address and browser preference of `tgab serve`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServeBind {
+    /// Host interface to bind.
+    pub host: String,
+    /// TCP port to bind.
+    pub port: u16,
+    /// Whether to open the system browser after startup.
+    pub open_browser: bool,
+}
+
+/// Resolved configuration, database connection and bind options of `serve`.
+pub struct LoadedServe {
+    /// Resolved settings (environment over `app_settings`).
+    pub settings: Settings,
+    /// Connection pool bound to the configured schema.
+    pub db: Db,
+    /// Listen address and browser preference.
+    pub bind: ServeBind,
+}
+
+/// Which background workers [`start_workers`] managed to spawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WorkerStartup {
+    /// Download queue worker is running.
+    pub download: bool,
+    /// Upload queue worker is running.
+    pub uploads: bool,
+    /// Auto-check scheduler is running.
+    pub scheduler: bool,
+}
+
+/// Fully wired application ready to be served: router, worker supervisor and
+/// the token whose cancellation triggers graceful shutdown.
+pub struct WiredApp {
+    /// Axum router with every parity route registered.
+    pub router: axum::Router,
+    /// Supervisor owning the downloaded/upload workers and the scheduler.
+    pub stop_controls: Arc<StopControls>,
+    /// Cancelled on Ctrl-C or by `POST /stop_server`.
+    pub shutdown: CancellationToken,
+    /// Which workers were started at boot.
+    pub workers: WorkerStartup,
+}
+
+/// Resolves bind host/port and the browser preference from CLI flags and
+/// settings. `--no-open` beats `--open-browser`, which beats the setting.
+pub fn resolve_bind(args: &ServeArgs, settings: &Settings) -> ServeBind {
+    let flag_host = args
+        .host
+        .as_deref()
+        .map(str::trim)
+        .filter(|host| !host.is_empty());
+    let setting_host = settings.app_host.trim();
+    let host = flag_host
+        .or((!setting_host.is_empty()).then_some(setting_host))
+        .unwrap_or("127.0.0.1")
+        .to_string();
+    let port = args.port.unwrap_or(settings.app_port);
+    let open_browser = if args.no_open {
+        false
+    } else if args.open_browser {
+        true
+    } else {
+        settings.open_browser
+    };
+    ServeBind {
+        host,
+        port,
+        open_browser,
+    }
+}
+
+/// URL opened in the browser: wildcard binds are shown via loopback, IPv6
+/// literals are bracketed.
+pub fn browser_url(host: &str, port: u16) -> String {
+    let host = match host.trim() {
+        "" | "0.0.0.0" | "::" | "[::]" => "127.0.0.1",
+        other => other,
+    };
+    if host.contains(':') && !host.starts_with('[') {
+        format!("http://[{host}]:{port}")
+    } else {
+        format!("http://{host}:{port}")
+    }
+}
+
+/// Program and arguments used to open `url` in the platform default browser.
+pub fn browser_command(url: &str) -> (String, Vec<String>) {
+    #[cfg(target_os = "windows")]
+    {
+        (
+            "cmd".to_string(),
+            vec![
+                "/C".to_string(),
+                "start".to_string(),
+                String::new(),
+                url.to_string(),
+            ],
+        )
+    }
+    #[cfg(target_os = "macos")]
+    {
+        ("open".to_string(), vec![url.to_string()])
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        ("xdg-open".to_string(), vec![url.to_string()])
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", unix)))]
+    {
+        let _ = url;
+        (String::new(), Vec::new())
+    }
+}
+
+/// Spawns the platform browser opener detached from the server process.
+pub fn spawn_browser(url: &str) -> std::io::Result<()> {
+    let (program, args) = browser_command(url);
+    std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+}
+
+/// Schedules the browser to open after [`BROWSER_OPEN_DELAY`] when enabled.
+pub fn schedule_browser(open: bool, url: &str) {
+    if !open {
+        return;
+    }
+    let url = url.to_string();
+    tokio::spawn(async move {
+        tokio::time::sleep(BROWSER_OPEN_DELAY).await;
+        if let Err(err) = spawn_browser(&url) {
+            warn!(error = %err, "failed to open the system browser");
+        }
+    });
+}
+
+/// Connects PostgreSQL and resolves the full serve configuration.
+///
+/// `DATABASE_URL` is required: without a database the parity UI has no settings
+/// store or channel state. `DB_SCHEMA` defaults to `tgab` (shared with
+/// `tgab doctor`). Stored `app_settings` values are merged under the
+/// environment exactly like [`crate::bootstrap::load_settings_from_env_and_db`].
+pub async fn load_serve_config(
+    args: &ServeArgs,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<LoadedServe> {
+    let target = database_target(env);
+    let url = target.url.ok_or_else(|| {
+        anyhow!(
+            "DATABASE_URL is required to serve the web UI (set it to a PostgreSQL connection URL)"
+        )
+    })?;
+    if !is_valid_schema(&target.schema) {
+        bail!("invalid schema name {:?}", target.schema);
+    }
+    let db = Db::connect(&url, &target.schema)
+        .await
+        .with_context(|| format!("failed to connect to PostgreSQL schema {:?}", target.schema))?;
+    let db_values = SettingsRepo::new(&db)
+        .all()
+        .await
+        .context("failed to read app_settings from PostgreSQL")?;
+    let settings = load_settings(env, &db_values)?;
+    let bind = resolve_bind(args, &settings);
+    Ok(LoadedServe { settings, db, bind })
+}
+
+/// Spawns the background workers supervised by `stop_controls`.
+///
+/// The upload worker always starts (it does not need Telegram). With a gateway
+/// the download worker and the auto-check scheduler start too; without one
+/// (for example missing API credentials before the first QR login) the UI still
+/// serves and the remaining workers are skipped.
+pub fn start_workers(
+    stop_controls: &StopControls,
+    gateway: Option<Arc<dyn TelegramGateway>>,
+    db: &Db,
+    settings: &Settings,
+) -> WorkerStartup {
+    let state = Arc::clone(stop_controls.state());
+    let mut startup = WorkerStartup::default();
+
+    let upload_worker = Arc::new(UploadWorker::new(
+        db.clone(),
+        Arc::clone(&state),
+        settings.clone(),
+    ));
+    match stop_controls.start_uploads(upload_worker) {
+        Ok(()) => startup.uploads = true,
+        Err(err) => warn!(error = %err, "upload worker did not start"),
+    }
+
+    if let Some(gateway) = gateway {
+        let download_worker = Arc::new(DownloadWorker::new(
+            Arc::clone(&gateway),
+            db.clone(),
+            Arc::clone(&state),
+            settings.clone(),
+        ));
+        match stop_controls.start_download(download_worker) {
+            Ok(()) => startup.download = true,
+            Err(err) => warn!(error = %err, "download worker did not start"),
+        }
+
+        let config = SchedulerConfig::from_interval_secs(settings.auto_check_interval_secs);
+        match stop_controls.start_scheduler(gateway, PreferencesRepo::new(db), config) {
+            Ok(()) => startup.scheduler = true,
+            Err(err) => warn!(error = %err, "auto-check scheduler did not start"),
+        }
+    }
+
+    startup
+}
+
+/// Restores the legacy initial idle status after boot-time worker spawn.
+///
+/// `StopControls::start_*` mark a run as active (`running=true`, worker mode);
+/// at startup the legacy app reports `running=false` with
+/// [`INITIAL_IDLE_MESSAGE`] until the user presses start.
+fn reset_boot_status(state: &AppState) {
+    state.update(|status| {
+        status.running = false;
+        status.mode = "idle".to_string();
+        status.message = INITIAL_IDLE_MESSAGE.to_string();
+        status.configured_concurrency = 1;
+        status.current_concurrency = 1;
+    });
+}
+
+/// Wires [`AppDeps`], starts the workers and builds the axum router.
+pub fn build_app(
+    settings: Settings,
+    db: Db,
+    gateway: Option<Arc<dyn TelegramGateway>>,
+    debug: DebugController,
+) -> WiredApp {
+    let shutdown = CancellationToken::new();
+    let state = Arc::new(AppState::new());
+    let stop_controls = Arc::new(StopControls::new(Arc::clone(&state)));
+
+    let mut deps = AppDeps::new(Arc::clone(&state), settings.clone())
+        .with_debug(debug)
+        .with_settings_store(Arc::new(SettingsRepo::new(&db)))
+        .with_db(db.clone())
+        .with_stop_controls(Arc::clone(&stop_controls))
+        .with_shutdown(shutdown.clone());
+    if let Some(gateway) = gateway.clone() {
+        deps = deps.with_telegram_gateway(gateway);
+    }
+
+    let workers = start_workers(&stop_controls, gateway, &db, &settings);
+    reset_boot_status(&state);
+
+    WiredApp {
+        router: web_router(deps),
+        stop_controls,
+        shutdown,
+        workers,
+    }
+}
+
+/// Serves `app` on `listener` until the `shutdown` future resolves, then
+/// waits for in-flight requests to finish.
+pub async fn serve_on(
+    listener: TcpListener,
+    app: axum::Router,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<()> {
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown)
+        .await
+        .map_err(|err| anyhow!("web server error: {err}"))
+}
+
+/// Resolves when Ctrl-C is pressed or the shutdown token is cancelled (for
+/// example by `POST /stop_server`).
+pub async fn wait_for_shutdown(token: CancellationToken) {
+    if token.is_cancelled() {
+        return;
+    }
+    tokio::select! {
+        _ = token.cancelled() => {
+            info!("shutdown requested via POST /stop_server");
+        }
+        result = tokio::signal::ctrl_c() => {
+            if let Err(err) = result {
+                warn!(error = %err, "failed to listen for Ctrl-C");
+            }
+            info!("received Ctrl-C; shutting down");
+            token.cancel();
+        }
+    }
+}
+
+/// Installs the process tracing subscriber with a reloadable `EnvFilter`
+/// seeded from `Settings::log_level` and returns the debug controller whose
+/// `POST /debug_mode` toggles that filter.
+fn init_debug_controller(settings: &Settings) -> DebugController {
+    use tracing_subscriber::EnvFilter;
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+
+    let base_filter = {
+        let trimmed = settings.log_level.trim();
+        if trimmed.is_empty() {
+            "info".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    };
+    let (filter, handle): (_, FilterReloadHandle) =
+        tracing_subscriber::reload::Layer::new(EnvFilter::new(&base_filter));
+    let _ = tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer())
+        .try_init();
+    DebugController::with_reload(default_debug_log_path(settings), base_filter, handle)
+}
+
+/// Runs `tgab serve` until graceful shutdown.
+pub async fn execute(args: &ServeArgs) -> Result<()> {
+    let env = |key: &str| std::env::var(key).ok();
+    let loaded = load_serve_config(args, &env).await?;
+    let debug = init_debug_controller(&loaded.settings);
+
+    let gateway: Option<Arc<dyn TelegramGateway>> = match connect_gateway(&loaded.settings) {
+        Ok(gateway) => Some(Arc::new(gateway)),
+        Err(err) => {
+            let reason = format!("{err:#}").replace(['\n', '\r'], " ");
+            warn!(
+                error = %reason,
+                "Telegram gateway unavailable; download and auto-check workers are not started"
+            );
+            None
+        }
+    };
+
+    let WiredApp {
+        router,
+        stop_controls,
+        shutdown,
+        workers,
+    } = build_app(loaded.settings, loaded.db, gateway, debug);
+    info!(?workers, "background workers started");
+
+    let bind_addr = format!("{}:{}", loaded.bind.host, loaded.bind.port);
+    let listener = TcpListener::bind(&bind_addr)
+        .await
+        .with_context(|| format!("failed to bind {bind_addr}"))?;
+    let url = browser_url(&loaded.bind.host, loaded.bind.port);
+    info!("tgab web UI listening on {url}");
+    println!("tgab web UI listening on {url}");
+    schedule_browser(loaded.bind.open_browser, &url);
+
+    serve_on(listener, router, wait_for_shutdown(shutdown)).await?;
+    stop_controls.stop_all().await;
+    info!("tgab web UI stopped");
+    Ok(())
+}

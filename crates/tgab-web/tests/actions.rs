@@ -320,3 +320,21 @@ async fn actions_stop_server_stops_workers_and_reports_stopping() {
     assert_eq!(runtime.message, "Остановка сервера...");
     assert!(state.cancellation_token().is_cancelled());
 }
+
+#[tokio::test]
+async fn actions_stop_server_cancels_app_shutdown_token() {
+    let temp = TempDir::new().unwrap();
+    let state = Arc::new(AppState::new());
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let deps = AppDeps::new(state, test_settings(temp.path())).with_shutdown(shutdown.clone());
+    let app = router(deps);
+
+    let (status, _, body) = post(&app, "/stop_server", "").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "Сервер остановлен (fallback).");
+    assert!(
+        shutdown.is_cancelled(),
+        "POST /stop_server must cancel the app shutdown token"
+    );
+}

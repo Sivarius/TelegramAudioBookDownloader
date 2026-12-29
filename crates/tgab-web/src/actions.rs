@@ -56,6 +56,8 @@ pub async fn stop_server_handler(State(deps): State<AppDeps>) -> Response {
     deps.stop_controls.stop_all().await;
     deps.state
         .update(|status| status.message = SERVER_STOPPING_MESSAGE.to_string());
+    // `tgab serve` awaits this token to shut the process down gracefully.
+    deps.shutdown.cancel();
     (StatusCode::OK, SERVER_STOPPED_MESSAGE).into_response()
 }
 
