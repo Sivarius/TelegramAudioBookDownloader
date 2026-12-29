@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>TGAB — 3 варианта редизайна</title>
+<style>
+@font-face { font-family: Manrope; src: url("assets/manrope-cyrillic.woff2") format("woff2"); font-weight: 200 800; font-display: swap; unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: Manrope; src: url("assets/manrope-latin.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+:root { color-scheme: dark; --bg0:#0d0d11; --bg:#111116; --card:#1a1a21; --raise:#22222a; --raise2:#2c2c36; --line:#2a2a33; --line2:#34343f; --fg:#ededf2; --fg2:#9c9cab; --fg3:#7c7c8b; --acc:#f47a2e; --acc-ink:#ffb98f; --acc-soft:#3a2619; --sans: Manrope, system-ui, sans-serif; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 500 13.5px/20px var(--sans); }
+.bar { height: 54px; display: flex; align-items: center; gap: 14px; padding: 0 16px; background: var(--bg0); border-bottom: 1px solid var(--line); }
+.ring { width: 20px; height: 20px; flex: none; }
+.ring circle { fill: none; stroke-width: 5; }
+.ring .track { stroke: var(--fg); } .ring .arc { stroke: var(--acc); stroke-linecap: round; stroke-dasharray: 44 82; }
+.title { font-weight: 750; font-size: 14.5px; white-space: nowrap; }
+.title span { color: var(--fg3); font-weight: 500; margin-left: 6px; }
+.seg { display: inline-flex; background: var(--card); border: 1px solid var(--line); border-radius: 11px; padding: 3px; gap: 2px; margin-left: 10px; }
+.seg button { height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--fg2); font: inherit; font-weight: 600; font-size: 12.5px; cursor: pointer; white-space: nowrap; transition: background-color .15s, color .15s; }
+.seg button:hover { color: var(--fg); }
+.seg button.on { background: var(--raise2); color: var(--fg); font-weight: 700; }
+.seg button b { color: var(--acc-ink); margin-right: 5px; font-weight: 800; }
+.note { color: var(--fg3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+.spacer { flex: 1; }
+.open { height: 32px; display: inline-flex; align-items: center; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line2); color: var(--fg2); text-decoration: none; font-weight: 600; font-size: 12.5px; white-space: nowrap; }
+.open:hover { border-color: var(--acc); color: var(--fg); }
+iframe { display: block; width: 100%; height: calc(100vh - 54px); border: 0; background: var(--bg); }
+@media (max-width: 900px) { .note { display: none; } .title span { display: none; } }
+</style>
+</head>
+<body>
+<div class="bar">
+  <svg class="ring" viewBox="0 0 32 32" aria-hidden="true"><circle class="track" cx="16" cy="16" r="11"/><circle class="arc" cx="16" cy="16" r="11"/></svg>
+  <div class="title">TeleGaParser 2.0 <span>редизайн · 3 варианта</span></div>
+  <div class="seg" id="seg">
+    <button class="on" data-v="001-warm-sidebar"><b>A</b>Тёплый сайдбар</button>
+    <button data-v="002-bento-monitor"><b>B</b>Bento-монитор</button>
+    <button data-v="003-split-console"><b>C</b>Плотная консоль</button>
+  </div>
+  <div class="note" id="note">Палитра, Manrope, сетка 4px и плитки — как в YaJarvis. Сайдбар 256px, карточки 18px, акцент #f47a2e.</div>
+  <a class="open" id="open" href="001-warm-sidebar/index.html" target="_blank">Открыть отдельно ↗</a>
+</div>
+<iframe id="frame" src="001-warm-sidebar/index.html" title="Макет"></iframe>
+<script>
+const notes = {
+  '001-warm-sidebar': 'A · Палитра, Manrope, сетка 4px и плитки — как в YaJarvis. Сайдбар 256px, карточки 18px, акцент #f47a2e. Есть светлая тема.',
+  '002-bento-monitor': 'B · Без сайдбара: bento-сетка 12 колонок. Главный объект — предпросмотр таблицы; управление и состояние справа. Плотнее по вертикали.',
+  '003-split-console': 'C · Консоль: рельс 60px + сайдбар каналов 250px + настройки 324px; QR-вход, переключатель «Канал / На сервере» в одном боксе, выбор 10/25/50 строк со скроллом.'
+};
+const frame = document.getElementById('frame');
+const note = document.getElementById('note');
+const open = document.getElementById('open');
+document.querySelectorAll('#seg button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('#seg button').forEach(x => x.classList.toggle('on', x === b));
+  frame.src = b.dataset.v + '/index.html';
+  note.textContent = notes[b.dataset.v];
+  open.href = b.dataset.v + '/index.html';
+}));
+</script>
+</body>
+</html>

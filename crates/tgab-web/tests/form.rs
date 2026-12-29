@@ -886,7 +886,7 @@ async fn index_form_renders_default_form_without_store() {
         content_type.starts_with("text/html"),
         "unexpected content-type: {content_type}"
     );
-    assert!(html.contains("TeleGaParser"));
+    assert!(html.contains("TelegramAudioBookDownloader"));
     assert!(html.contains("name=\"startup_scan_limit\" value=\"200\""));
     assert!(html.contains("name=\"download_concurrency\" value=\"3\""));
     assert!(html.contains("name=\"session_name\" value=\"user_session\""));

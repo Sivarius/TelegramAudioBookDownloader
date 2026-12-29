@@ -1,86 +1,132 @@
-      <h2>Предпросмотр аудио</h2>
-      <p class="sub">Нумерация используется для выбора диапазона "с / по".</p>
+        <section class="card preview" id="preview-card">
+          <div class="preview-head">
+            <div class="preview-title">
+              <h2>Предпросмотр</h2>
+              <div class="card-switch" id="preview-switch">
+                <button type="button" class="on" data-preview-view="channel"><svg class="ic" style="width:13px;height:13px"><use href="#i-radio"/></svg> Канал</button>
+                <button type="button" data-preview-view="remote"><svg class="ic" style="width:13px;height:13px"><use href="#i-folder"/></svg> На сервере</button>
+              </div>
+              <span class="spacer"></span>
+              <button type="button" class="btn sm" id="preview-refresh-btn">
+                <svg class="ic" style="width:13px;height:13px"><use href="#i-refresh"/></svg>
+                <span id="preview-refresh-label">Обновить</span>
+              </button>
+            </div>
 
-      <div id="preview-pagination-top" class="pagination-bar" style="display:none;">
-        <button type="button" id="preview-prev-page-top" class="pagination-btn" onclick="previewPrevPage()">&laquo;</button>
-        <span id="preview-page-info-top" class="pagination-info"></span>
-        <button type="button" id="preview-next-page-top" class="pagination-btn" onclick="previewNextPage()">&raquo;</button>
-        <span class="pagination-total" id="preview-total-top"></span>
-      </div>
+            <div class="toolbar" id="toolbar-channel">
+              <div class="search">
+                <svg class="ic"><use href="#i-search"/></svg>
+                <input type="text" id="preview-search" placeholder="Найти главу…">
+              </div>
+              <div class="filters" id="preview-filters">
+                <button type="button" class="on" data-preview-filter="all">Все</button>
+                <button type="button" data-preview-filter="new">Новые</button>
+                <button type="button" data-preview-filter="done">Скачаны</button>
+              </div>
+              <span class="spacer"></span>
+              <span class="pill" id="preview-selected-count">выбрано 0</span>
+              <button type="button" class="btn sm" id="preview-bulk-btn" disabled>
+                <svg class="ic" style="width:13px;height:13px"><use href="#i-download"/></svg> Скачать выбранные
+              </button>
+            </div>
 
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>message_id</th>
-              <th>✓</th>
-              <th>⇪</th>
-              <th>Название</th>
-              <th>Дата</th>
-            </tr>
-          </thead>
-          <tbody id="preview-table-body">
-            {% if !preview.is_empty() %}
-              {% for item in preview %}
-              <tr data-index="{{ item.index }}" data-message-id="{{ item.message_id }}" data-downloaded="{% if item.downloaded %}1{% else %}0{% endif %}" data-remote-uploaded="{% if item.remote_uploaded %}1{% else %}0{% endif %}">
-                <td class="mono">{{ item.index }}</td>
-                <td class="mono">{{ item.message_id }}</td>
-                <td>{% if item.downloaded %}<span class="downloaded-ok">✓</span>{% else %}<span class="downloaded-empty">-</span>{% endif %}</td>
-                <td>{% if item.remote_uploaded %}<span class="remote-ok">✓</span>{% else %}<span class="downloaded-empty">-</span>{% endif %}</td>
-                <td>{{ item.title }}</td>
-                <td>{{ item.date }}</td>
-              </tr>
-              {% endfor %}
-            {% else %}
-              <tr>
-                <td colspan="6">Нет данных. Нажмите "Авторизоваться" или "Обновить предпросмотр".</td>
-              </tr>
-            {% endif %}
-          </tbody>
-        </table>
-      </div>
+            <div class="toolbar hidden" id="toolbar-remote">
+              <div class="remote-meta">
+                <span class="chip acc">FTPS/SFTP</span>
+                <span id="remote-preview-meta" class="mono">{{ ftps_remote_preview_meta }}</span>
+              </div>
+              <span class="spacer"></span>
+              <span class="chip">только чтение</span>
+            </div>
+          </div>
 
-      <div id="preview-pagination-bottom" class="pagination-bar" style="display:none;">
-        <button type="button" id="preview-prev-page-bottom" class="pagination-btn" onclick="previewPrevPage()">&laquo;</button>
-        <span id="preview-page-info-bottom" class="pagination-info"></span>
-        <button type="button" id="preview-next-page-bottom" class="pagination-btn" onclick="previewNextPage()">&raquo;</button>
-      </div>
+          <div class="table-scroll" id="scroll-channel">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>message_id</th>
+                  <th>✓</th>
+                  <th>⇪</th>
+                  <th>Название</th>
+                  <th>Дата</th>
+                </tr>
+              </thead>
+              <tbody id="preview-table-body">
+                {% if !preview.is_empty() %}
+                  {% for item in preview %}
+                  <tr data-index="{{ item.index }}" data-message-id="{{ item.message_id }}" data-downloaded="{% if item.downloaded %}1{% else %}0{% endif %}" data-remote-uploaded="{% if item.remote_uploaded %}1{% else %}0{% endif %}">
+                    <td class="mono">{{ item.index }}</td>
+                    <td class="mono">{{ item.message_id }}</td>
+                    <td>{% if item.downloaded %}<span class="downloaded-ok">✓</span>{% else %}<span class="downloaded-empty">-</span>{% endif %}</td>
+                    <td>{% if item.remote_uploaded %}<span class="remote-ok">✓</span>{% else %}<span class="downloaded-empty">-</span>{% endif %}</td>
+                    <td>{{ item.title }}</td>
+                    <td>{{ item.date }}</td>
+                  </tr>
+                  {% endfor %}
+                {% else %}
+                  <tr>
+                    <td colspan="6">Нет данных. Нажмите "Авторизоваться" или "Обновить предпросмотр".</td>
+                  </tr>
+                {% endif %}
+              </tbody>
+            </table>
+          </div>
 
-      <h3 class="section-title">Предпросмотр FTPS каталога</h3>
-      <p id="remote-preview-meta" class="sub">{{ ftps_remote_preview_meta }}</p>
+          <div class="table-scroll hidden" id="scroll-remote">
+            <table>
+              <thead>
+                <tr>
+                  <th>scope</th>
+                  <th>type</th>
+                  <th>name</th>
+                  <th>size</th>
+                  <th>modify</th>
+                  <th>path</th>
+                  <th class="debug-only-col">list_source</th>
+                </tr>
+              </thead>
+              <tbody id="remote-preview-table-body">
+                {% if !ftps_remote_preview.is_empty() %}
+                  {% for item in ftps_remote_preview %}
+                  <tr>
+                    <td class="mono">{{ item.scope }}</td>
+                    <td>{{ item.kind }}</td>
+                    <td>{{ item.name }}</td>
+                    <td class="mono">{{ item.size }}</td>
+                    <td class="mono">{{ item.modify }}</td>
+                    <td class="mono">{{ item.path }}</td>
+                    <td class="mono debug-only-col">{{ item.list_source }}</td>
+                  </tr>
+                  {% endfor %}
+                {% else %}
+                  <tr>
+                    <td colspan="7">Нажмите "Предпросмотр FTPS", чтобы посмотреть файлы на удаленном каталоге.</td>
+                  </tr>
+                {% endif %}
+              </tbody>
+            </table>
+          </div>
 
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>scope</th>
-              <th>type</th>
-              <th>name</th>
-              <th>size</th>
-              <th>modify</th>
-              <th>path</th>
-              <th class="debug-only-col">list_source</th>
-            </tr>
-          </thead>
-          <tbody id="remote-preview-table-body">
-            {% if !ftps_remote_preview.is_empty() %}
-              {% for item in ftps_remote_preview %}
-              <tr>
-                <td class="mono">{{ item.scope }}</td>
-                <td>{{ item.kind }}</td>
-                <td>{{ item.name }}</td>
-                <td class="mono">{{ item.size }}</td>
-                <td class="mono">{{ item.modify }}</td>
-                <td class="mono">{{ item.path }}</td>
-                <td class="mono debug-only-col">{{ item.list_source }}</td>
-              </tr>
-              {% endfor %}
-            {% else %}
-              <tr>
-                <td colspan="7">Нажмите "Предпросмотр FTPS", чтобы посмотреть файлы на удаленном каталоге.</td>
-              </tr>
-            {% endif %}
-          </tbody>
-        </table>
-      </div>
+          <div class="preview-foot" id="preview-foot-channel">
+            <button type="button" id="preview-prev-page-bottom" class="ib pagination-btn" onclick="previewPrevPage()">&laquo;</button>
+            <span id="preview-page-info-bottom" class="pagination-info"></span>
+            <button type="button" id="preview-next-page-bottom" class="ib pagination-btn" onclick="previewNextPage()">&raquo;</button>
+            <span class="spacer"></span>
+            <span id="preview-total-top" class="total"></span>
+            <label class="pg-size">На странице
+              <select id="preview-page-size">
+                <option value="10" selected>10</option>
+                <option value="25">25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="preview-foot hidden" id="preview-foot-remote">
+            <span>Удалённый каталог</span>
+            <span class="spacer"></span>
+            <span class="total" id="remote-preview-foot-count"></span>
+          </div>
+        </section>

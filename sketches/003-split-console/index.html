@@ -1,0 +1,1220 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>TeleGaParser — Console</title>
+<style>
+@font-face { font-family: Manrope; src: url("../assets/manrope-cyrillic.woff2") format("woff2"); font-weight: 200 800; font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: Manrope; src: url("../assets/manrope-latin.woff2") format("woff2"); font-weight: 200 800; font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+
+:root {
+  color-scheme: dark;
+  --bg0: #0d0d11; --bg: #111116; --card: #1a1a21; --raise: #22222a; --raise2: #2c2c36;
+  --line: #2a2a33; --line2: #34343f; --line3: #4a4a57;
+  --fg: #ededf2; --fg2: #9c9cab; --fg3: #7c7c8b; --ink2: #cfcfd8;
+  --acc: #f47a2e; --acc-ink: #ffb98f; --acc-soft: #3a2619; --on-acc: #fff;
+  --ok: #4ccf86; --ok-soft: #1c3326; --warn: #e2a336; --bad: #ff8a80; --bad-soft: #3a1f1f;
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --sans: Manrope, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
+}
+*, ::before, ::after { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 500 13.5px/20px var(--sans); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration: none; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.hidden { display: none !important; }
+.ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.mono { font: 11.5px/16px var(--mono); color: var(--fg2); }
+.defs { position: absolute; width: 0; height: 0; }
+
+.app { display: grid; grid-template-columns: 60px 250px minmax(0, 1fr); min-height: 100vh; transition: grid-template-columns .2s var(--ease); }
+.app.ch-collapsed { grid-template-columns: 60px 0 minmax(0, 1fr); }
+.app.ch-collapsed .channels { overflow: hidden; border-right: 0; padding-left: 0; padding-right: 0; opacity: 0; }
+
+/* ---------- иконочный рельс ---------- */
+.rail { background: var(--bg0); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; padding: 12px 0; gap: 6px; position: sticky; top: 0; height: 100vh; z-index: 7; }
+.rail .logo { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; margin-bottom: 10px; }
+.ring { width: 22px; height: 22px; }
+.ring circle { fill: none; stroke-width: 5; }
+.ring .track { stroke: var(--fg); }
+.ring .arc { stroke: var(--acc); stroke-linecap: round; stroke-dasharray: 44 82; animation: spin 2.4s linear infinite; transform-origin: center; transform-box: fill-box; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.rail-btn { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; color: var(--fg2); background: transparent; border: 0; cursor: pointer; transition: background-color .15s, color .15s; position: relative; }
+.rail-btn:hover { background: var(--card); color: var(--fg); }
+.rail-btn.on { background: var(--acc-soft); color: var(--acc-ink); }
+.rail-btn .tip { position: absolute; left: 46px; top: 50%; transform: translateY(-50%) translateX(-4px); background: var(--raise2); border: 1px solid var(--line2); color: var(--fg); font-size: 12px; font-weight: 600; padding: 4px 8px; border-radius: 7px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .12s, transform .12s; z-index: 30; }
+.rail-btn:hover .tip { opacity: 1; transform: translateY(-50%) translateX(0); }
+.rail .spacer { flex: 1; }
+.rail-sep { width: 24px; height: 1px; background: var(--line); margin: 4px 0; }
+
+/* ---------- сайдбар каналов ---------- */
+.channels { background: var(--bg0); border-right: 1px solid var(--line); display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; min-width: 0; overflow: hidden; padding-bottom: 42px; transition: opacity .15s; }
+.ch-head { display: flex; align-items: center; gap: 8px; padding: 14px 12px 8px; }
+.ch-head h2 { margin: 0; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--fg3); font-weight: 700; flex: 1; }
+.ch-head .ib { width: 26px; height: 26px; border-radius: 8px; }
+.ch-list { flex: 1; overflow-y: auto; padding: 2px 8px 8px; display: grid; gap: 3px; align-content: start; scrollbar-width: thin; }
+.ch-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--fg2); text-align: left; cursor: pointer; transition: background-color .14s, border-color .14s, color .14s; }
+.ch-item:hover { background: var(--card); color: var(--fg); }
+.ch-item.on { background: var(--raise); border-color: var(--line2); color: var(--fg); box-shadow: inset 0 1px 0 rgb(255 255 255 / .04); }
+.ch-av { width: 30px; height: 30px; border-radius: 9px; background: var(--raise2); color: var(--fg); display: grid; place-items: center; font-weight: 800; font-size: 13px; flex: none; }
+.ch-item.on .ch-av { background: var(--acc-soft); color: var(--acc-ink); }
+.ch-main { min-width: 0; flex: 1; display: grid; gap: 1px; }
+.ch-title { font-size: 13px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-ref { font: 11px/15px var(--mono); color: var(--fg3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-side { display: grid; justify-items: end; gap: 4px; flex: none; }
+.ch-new { font-size: 10.5px; font-weight: 700; background: var(--acc-soft); color: var(--acc-ink); border-radius: 999px; padding: 1px 6px; }
+.ch-new.err { background: var(--bad-soft); color: var(--bad); }
+.ch-new.mute { background: var(--raise); color: var(--fg3); }
+.ch-foot { padding: 10px 12px 12px; border-top: 1px solid var(--line); display: grid; gap: 7px; }
+.ch-foot .ch-note { color: var(--fg3); font-size: 11.5px; }
+.ch-foot .btn { width: 100%; }
+
+/* ---------- рабочая область ---------- */
+.shell { display: flex; flex-direction: column; min-width: 0; padding-bottom: 42px; }
+.topbar { height: 54px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; padding: 0 18px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(12px); position: sticky; top: 0; z-index: 4; }
+.crumb { display: flex; align-items: center; gap: 8px; font-size: 14px; min-width: 0; }
+.crumb b { font-weight: 750; }
+.crumb span { color: var(--fg3); }
+.crumb .chan { color: var(--fg2); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topbar .spacer { flex: 1; }
+.pill { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font-size: 12px; color: var(--fg2); white-space: nowrap; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); border-color: transparent; color: var(--ok); }
+.pill.acc { background: var(--acc-soft); border-color: transparent; color: var(--acc-ink); }
+.pill.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); border-color: transparent; color: var(--warn); }
+.pill.bad { background: var(--bad-soft); border-color: transparent; color: var(--bad); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+.dot.off { background: var(--fg3); }
+.dot.warn { background: var(--warn); }
+.dot.bad { background: var(--bad); }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 34px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line2); background: var(--card); font-weight: 600; font-size: 13px; cursor: pointer; white-space: nowrap; transition: border-color .15s, background-color .15s, transform .12s; }
+.btn:hover { border-color: var(--acc); }
+.btn:active { transform: scale(.97); }
+.btn.primary { background: var(--acc); border-color: var(--acc); color: var(--on-acc); font-weight: 700; box-shadow: 0 5px 16px -8px color-mix(in srgb, var(--acc) 80%, transparent); }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--ink2); }
+.btn.ghost:hover { background: var(--raise); color: var(--fg); }
+.btn.sm { height: 30px; padding: 0 10px; font-size: 12.5px; border-radius: 8px; }
+.btn:disabled { opacity: .45; cursor: default; }
+.ib { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line2); background: transparent; color: var(--ink2); cursor: pointer; padding: 0; }
+.ib:hover { background: var(--raise); border-color: var(--acc); color: var(--fg); }
+.help { display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--line3); color: var(--fg3); font-size: 9.5px; cursor: help; flex: none; }
+
+.workspace { padding: 14px 16px 16px; display: grid; grid-template-columns: 324px minmax(0, 1fr); gap: 12px; align-items: start; }
+
+/* ---------- левая панель настроек ---------- */
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; min-width: 0; }
+.settings { padding: 14px; position: sticky; top: 68px; max-height: calc(100vh - 122px); overflow-y: auto; scrollbar-width: thin; }
+.s-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+h2 { margin: 0; font-size: 14.5px; font-weight: 700; letter-spacing: -.01em; }
+.seg { display: flex; background: var(--raise); border-radius: 9px; padding: 3px; gap: 2px; }
+.seg button { flex: 1; height: 28px; padding: 0 8px; border-radius: 7px; border: 0; background: transparent; color: var(--fg2); font-weight: 600; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.seg button.on { background: var(--raise2); color: var(--fg); font-weight: 700; }
+.panel { display: none; }
+.panel.on { display: block; }
+
+.chan-card { background: var(--bg0); border: 1px solid var(--line); border-radius: 11px; padding: 10px; display: grid; gap: 8px; margin-bottom: 4px; }
+.chan-card-top { display: flex; align-items: center; gap: 9px; }
+.chan-card .ch-av { background: var(--acc-soft); color: var(--acc-ink); }
+.chan-card .name { font-weight: 700; font-size: 13.5px; line-height: 18px; }
+.chan-card .ref { font: 11px/15px var(--mono); color: var(--fg3); }
+.chan-card .kv { display: grid; gap: 3px; font-size: 11.5px; color: var(--fg3); }
+.chan-card .kv div { display: flex; justify-content: space-between; gap: 10px; }
+.chan-card .kv b { color: var(--fg2); font-weight: 600; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
+
+.field { margin-bottom: 10px; }
+.field label { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--fg2); margin-bottom: 4px; font-weight: 600; }
+.field label .inline-link { margin-left: auto; color: var(--acc-ink); font-weight: 600; font-size: 11.5px; }
+input[type="text"], input[type="password"], select.logic-select, select {
+  width: 100%; height: 34px; background: var(--bg0); border: 1px solid var(--line2); border-radius: 8px; padding: 0 10px; outline: none; font-weight: 500; font-size: 13px;
+  transition: border-color .15s, box-shadow .15s;
+}
+select { appearance: none; background-color: var(--raise); padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239898a5' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 9px center; background-size: 14px; }
+input:focus, select:focus { border-color: var(--acc); box-shadow: 0 0 0 3px var(--acc-soft); }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sw-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); cursor: pointer; font-weight: 600; font-size: 12.5px; }
+.sw-row:last-of-type { border-bottom: 0; }
+.sw { position: relative; display: inline-flex; flex: none; }
+.sw input { position: absolute; opacity: 0; width: 0; height: 0; }
+.sw .tr { width: 34px; height: 20px; border-radius: 10px; background: var(--raise2); transition: background-color .2s; display: block; }
+.sw .tr::after { content: ""; position: absolute; width: 14px; height: 14px; top: 3px; left: 3px; border-radius: 50%; background: color-mix(in srgb, var(--fg) 75%, var(--card)); transition: transform .25s cubic-bezier(.34,1.4,.64,1), background-color .2s; }
+.sw input:checked + .tr { background: var(--acc); }
+.sw input:checked + .tr::after { transform: translateX(14px); background: #fff; }
+.sw input:focus-visible + .tr { outline: 2px solid var(--acc); outline-offset: 2px; }
+.section-label { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--fg3); font-weight: 700; margin: 14px 0 6px; }
+.section-label:first-child { margin-top: 2px; }
+.s-foot { display: flex; gap: 8px; align-items: center; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.s-foot .btn { flex: 1; }
+.hint { margin-top: 10px; border-radius: 9px; padding: 8px 10px; font-size: 12px; background: var(--ok-soft); color: var(--ok); line-height: 16px; }
+.hint.acc { background: var(--acc-soft); color: var(--acc-ink); }
+.small-note { font-size: 11.5px; color: var(--fg3); margin-top: 6px; line-height: 16px; }
+
+/* ---------- QR-вход ---------- */
+.auth-ok { display: flex; align-items: center; gap: 10px; background: var(--bg0); border: 1px solid var(--line); border-radius: 11px; padding: 10px; }
+.auth-ok .av { width: 32px; height: 32px; border-radius: 9px; background: var(--ok-soft); color: var(--ok); display: grid; place-items: center; font-weight: 800; flex: none; }
+.auth-ok .who { flex: 1; min-width: 0; }
+.auth-ok .who b { display: block; font-size: 12.5px; }
+.auth-ok .who span { font: 11px/15px var(--mono); color: var(--fg3); font-weight: 400; }
+.qr-wrap { background: var(--bg0); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 10px; }
+.qr-main { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 10px; align-items: start; }
+.qr-box { width: 104px; height: 104px; background: #fff; border-radius: 10px; padding: 6px; }
+.qr-box svg { width: 100%; height: 100%; display: block; }
+.qr-side { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.qr-side > * { min-width: 0; max-width: 100%; }
+.qr-state { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 12.5px; flex-wrap: wrap; }
+.qr-state.ok { color: var(--ok); }
+.qr-state.warn { color: var(--warn); }
+.qr-hint { font-size: 11px; color: var(--fg2); line-height: 15px; overflow-wrap: anywhere; }
+.qr-timer { font: 11.5px/16px var(--mono); color: var(--fg3); }
+.qr-actions { display: grid; grid-template-columns: 1fr; gap: 5px; }
+.qr-actions .btn { width: 100%; height: auto; min-height: 30px; padding: 5px 8px; white-space: normal; line-height: 16px; text-align: center; }
+.qr-2fa { display: flex; gap: 6px; align-items: center; }
+.qr-2fa input { height: 30px; font-size: 12px; }
+
+/* ---------- правая часть ---------- */
+.right { display: grid; gap: 12px; min-width: 0; }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.kpi { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 11px 12px 8px; min-width: 0; position: relative; overflow: hidden; }
+.kpi .k { color: var(--fg2); font-size: 11.5px; display: flex; align-items: center; gap: 5px; }
+.kpi .n { font-size: 21px; line-height: 26px; font-weight: 750; letter-spacing: -.01em; margin-top: 2px; }
+.kpi .n small { font-size: 11.5px; font-weight: 500; color: var(--fg3); margin-left: 3px; letter-spacing: 0; }
+.kpi .bar { height: 3px; border-radius: 2px; background: var(--raise2); margin-top: 7px; overflow: hidden; }
+.kpi .bar i { display: block; height: 100%; background: var(--acc); }
+.kpi .bar.ok i { background: var(--ok); }
+.kpi .bar.bad i { background: var(--bad); }
+.kpi svg.spark { position: absolute; right: 0; bottom: 2px; width: 46%; height: 22px; opacity: .9; }
+
+/* таблица-предпросмотр: фиксированная высота бокса, внутренний скролл */
+.preview { display: flex; flex-direction: column; overflow: hidden; height: 556px; }
+.preview-head { padding: 12px 14px 10px; border-bottom: 1px solid var(--line); display: grid; gap: 9px; flex: none; }
+.preview-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.preview-title .sub { color: var(--fg3); font-size: 12px; }
+.preview-title .spacer { flex: 1; }
+.card-switch { display: inline-flex; background: var(--raise); border-radius: 10px; padding: 3px; gap: 2px; }
+.card-switch button { height: 28px; padding: 0 11px; border-radius: 8px; border: 0; background: transparent; color: var(--fg2); font-weight: 600; font-size: 12.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: background-color .15s, color .15s; }
+.card-switch button:hover { color: var(--fg); }
+.card-switch button.on { background: var(--raise2); color: var(--fg); font-weight: 700; }
+.card-switch button.on .ic { color: var(--acc-ink); }
+.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.search { position: relative; width: 220px; }
+.search .ic { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--fg3); width: 14px; height: 14px; }
+.search input { padding-left: 31px; height: 30px; font-size: 12.5px; }
+.filters { display: inline-flex; background: var(--raise); border-radius: 8px; padding: 2px; gap: 2px; }
+.filters button { height: 26px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--fg2); font-weight: 600; font-size: 12px; cursor: pointer; }
+.filters button.on { background: var(--raise2); color: var(--fg); font-weight: 700; }
+.toolbar .spacer { flex: 1; }
+.remote-meta { color: var(--fg3); font-size: 12px; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.remote-meta .mono { font-size: 11.5px; }
+.table-scroll { flex: 1; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line3) transparent; }
+.table-scroll::-webkit-scrollbar { width: 10px; height: 10px; }
+.table-scroll::-webkit-scrollbar-track { background: transparent; }
+.table-scroll::-webkit-scrollbar-thumb { background: var(--line3); border-radius: 6px; border: 2px solid var(--card); }
+.table-scroll::-webkit-scrollbar-thumb:hover { background: var(--line3); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+thead th { position: sticky; top: 0; z-index: 2; text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--fg3); font-weight: 700; padding: 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; background: var(--bg0); }
+td { padding: 7px 10px; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); vertical-align: middle; white-space: nowrap; }
+tbody tr { cursor: pointer; transition: background-color .1s; }
+tbody tr:hover { background: color-mix(in srgb, var(--raise) 55%, transparent); }
+tbody tr.sel { background: color-mix(in srgb, var(--acc-soft) 42%, transparent); }
+tbody tr:last-child td { border-bottom: 0; }
+td.num { color: var(--fg3); width: 38px; }
+td.title { max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
+td .date { color: var(--fg3); font-size: 12px; }
+td.act { text-align: right; width: 36px; }
+td.path { max-width: 260px; overflow: hidden; text-overflow: ellipsis; font: 11.5px/16px var(--mono); color: var(--fg2); }
+.cb { width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid var(--line3); display: inline-grid; place-items: center; color: transparent; }
+tr.sel .cb { background: var(--acc); border-color: var(--acc); color: #fff; }
+.cb .ic { width: 10px; height: 10px; stroke-width: 3; }
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 21px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--raise); color: var(--fg2); }
+.chip.ok { background: var(--ok-soft); color: var(--ok); }
+.chip.acc { background: var(--acc-soft); color: var(--acc-ink); }
+.chip.bad { background: var(--bad-soft); color: var(--bad); }
+.chip.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.empty-row td { text-align: center; color: var(--fg3); padding: 26px 10px; cursor: default; }
+.preview-foot { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--line); color: var(--fg2); font-size: 12.5px; flex: none; min-height: 44px; }
+.preview-foot .spacer { flex: 1; }
+.preview-foot .total { color: var(--fg3); font-size: 12px; }
+.pg-size { display: inline-flex; align-items: center; gap: 6px; color: var(--fg3); font-size: 12px; }
+.pg-size select { width: auto; height: 28px; font-size: 12px; padding: 0 26px 0 8px; border-radius: 7px; background-position: right 7px center; background-size: 12px; }
+
+/* низ: задачи + лог */
+.bottom { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.mini-card { padding: 12px 14px; }
+.mini-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.task { padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+.task:first-of-type { padding-top: 0; }
+.task:last-child { border-bottom: 0; padding-bottom: 0; }
+.task-top { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 5px; font-size: 12.5px; }
+.task-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-pct { color: var(--fg2); font-size: 12px; flex: none; }
+.bar { height: 4px; border-radius: 2px; background: var(--raise2); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--acc); }
+.bar.ok i { background: var(--ok); }
+.task-meta { margin-top: 4px; color: var(--fg3); font-size: 11.5px; display: flex; justify-content: space-between; gap: 8px; }
+.log { font: 11px/17px var(--mono); color: var(--fg2); display: grid; gap: 2px; }
+.log div { display: flex; gap: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log time { color: var(--fg3); flex: none; }
+.log .ok { color: var(--ok); } .log .acc { color: var(--acc-ink); } .log .bad { color: var(--bad); }
+
+/* нижняя статусная полоса */
+.statusbar { position: fixed; left: 60px; right: 0; bottom: 0; height: 42px; background: var(--bg0); border-top: 1px solid var(--line); display: flex; align-items: center; gap: 14px; padding: 0 16px; z-index: 6; font-size: 12.5px; color: var(--fg2); }
+.statusbar .sb-item { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.statusbar .sb-sep { width: 1px; height: 18px; background: var(--line); }
+.statusbar .spacer { flex: 1; }
+.sb-bar { width: 120px; height: 4px; border-radius: 2px; background: var(--raise2); overflow: hidden; }
+.sb-bar i { display: block; height: 100%; width: 68%; background: var(--acc); }
+.statusbar b { color: var(--fg); font-weight: 700; }
+.statusbar .ok { color: var(--ok); }
+.statusbar .bad { color: var(--bad); }
+.statusbar .btn { height: 28px; }
+.log-drawer { position: fixed; left: 60px; right: 0; bottom: 42px; height: 220px; background: var(--card); border-top: 1px solid var(--line2); z-index: 5; transform: translateY(100%); transition: transform .25s var(--ease); display: flex; flex-direction: column; }
+.log-drawer.open { transform: translateY(0); }
+.log-drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 14px; border-bottom: 1px solid var(--line); font-size: 12.5px; font-weight: 700; }
+.log-drawer-body { padding: 10px 14px; overflow-y: auto; }
+
+.toast { position: fixed; left: 50%; bottom: 56px; transform: translate(-50%, 16px); opacity: 0; pointer-events: none; background: var(--card); border: 1px solid var(--line2); border-radius: 10px; padding: 9px 14px; font-size: 13px; font-weight: 600; box-shadow: 0 18px 48px -12px rgb(0 0 0 / .6); transition: opacity .2s, transform .25s var(--ease); z-index: 20; display: flex; align-items: center; gap: 8px; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+@media (max-width: 1240px) {
+  .app { grid-template-columns: 60px 0 minmax(0, 1fr); }
+  .channels { position: fixed; left: 60px; top: 0; bottom: 0; width: 250px; z-index: 8; transform: translateX(-100%); transition: transform .2s var(--ease); height: 100vh; }
+  .app.ch-open .channels { transform: none; }
+  .workspace { grid-template-columns: 1fr; }
+  .settings { position: static; max-height: none; }
+  .bottom { grid-template-columns: 1fr; }
+}
+@media (max-width: 820px) {
+  .kpis { grid-template-columns: 1fr 1fr; }
+  .topbar .pill.acc { display: none; }
+  .search { width: 100%; }
+  .preview { height: 520px; }
+}
+</style>
+</head>
+<body>
+<svg class="defs" aria-hidden="true">
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6l-8-3z"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M15 15h2"/></symbol>
+  <symbol id="i-terminal2" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4l14 8-14 8V4z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3m0 0 4 4m-4-4L8 7M4 19h16"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></symbol>
+  <symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></symbol>
+</svg>
+
+<div class="app ch-open" id="app">
+  <aside class="rail">
+    <div class="logo"><svg class="ring" viewBox="0 0 32 32" aria-hidden="true"><circle class="track" cx="16" cy="16" r="11"/><circle class="arc" cx="16" cy="16" r="11"/></svg></div>
+    <button class="rail-btn on" id="ch-toggle" title="Каналы"><svg class="ic"><use href="#i-list"/></svg><span class="tip">Каналы</span></button>
+    <div class="rail-sep"></div>
+    <button class="rail-btn" data-tab="tab-control"><svg class="ic"><use href="#i-grid"/></svg><span class="tip">Пульт канала</span></button>
+    <button class="rail-btn" data-tab="tab-telegram"><svg class="ic"><use href="#i-send"/></svg><span class="tip">Telegram · QR-вход</span></button>
+    <button class="rail-btn" data-tab="tab-sftp"><svg class="ic"><use href="#i-server"/></svg><span class="tip">SFTP</span></button>
+    <button class="rail-btn" data-tab="tab-ftps"><svg class="ic"><use href="#i-shield"/></svg><span class="tip">FTPS</span></button>
+    <div class="rail-sep"></div>
+    <button class="rail-btn" id="drawer-toggle"><svg class="ic"><use href="#i-terminal"/></svg><span class="tip">Журнал</span></button>
+    <span class="spacer"></span>
+    <button class="rail-btn" data-toast="Сервер остановлен (демо)" style="color:var(--bad)"><svg class="ic"><use href="#i-power"/></svg><span class="tip">Стоп сервер</span></button>
+  </aside>
+
+  <aside class="channels" id="channels">
+    <div class="ch-head">
+      <h2>Каналы</h2>
+      <span class="pill" style="height:22px;font-size:11px">6</span>
+      <button class="ib" title="Добавить канал" data-toast="Добавить канал: введите @channel в поле CHANNEL_ID"><svg class="ic" style="width:14px;height:14px"><use href="#i-plus"/></svg></button>
+    </div>
+    <div class="ch-list" id="ch-list"></div>
+    <div class="ch-foot">
+      <button class="btn sm" id="refresh-channels"><svg class="ic" style="width:13px;height:13px"><use href="#i-refresh"/></svg> Проверить все статусы</button>
+      <div class="ch-note">Мониторинг: 5 из 6 · проверено 14:32</div>
+    </div>
+  </aside>
+
+  <div class="shell" id="top">
+    <header class="topbar">
+      <div class="crumb"><b>Пульт</b><span>/</span><span class="chan" id="crumb-chan">@knigi_zvuk</span></div>
+      <span class="pill ok" id="run-pill"><span class="dot" id="run-dot"></span> <span id="run-text">запущен · мониторинг</span></span>
+      <span class="pill acc" id="title-pill">Книги вслух · 42 главы</span>
+      <span class="spacer"></span>
+      <button class="btn ghost" data-toast="Дебаг-панель включена"><svg class="ic"><use href="#i-terminal2"/></svg> Дебаг</button>
+      <button class="btn primary" id="start-btn"><svg class="ic"><use href="#i-play"/></svg> Начать скачивание</button>
+    </header>
+
+    <div class="workspace">
+      <section class="card settings" id="settings">
+        <div class="s-head"><h2>Настройки</h2><span class="pill ok" style="height:22px;font-size:11px">сохранено</span></div>
+        <div class="seg" role="tablist" style="margin-bottom:12px">
+          <button class="on" data-seg="tab-control">Пульт</button>
+          <button data-seg="tab-telegram">Вход</button>
+          <button data-seg="tab-sftp">SFTP</button>
+          <button data-seg="tab-ftps">FTPS</button>
+        </div>
+
+        <div class="panel on" id="tab-control">
+          <div class="chan-card">
+            <div class="chan-card-top">
+              <span class="ch-av" id="set-av">К</span>
+              <div style="min-width:0">
+                <div class="name" id="set-name">Книги вслух</div>
+                <div class="ref" id="set-ref">@knigi_zvuk · -1001234567890</div>
+              </div>
+            </div>
+            <div class="kv">
+              <div><span>Последняя проверка</span><b id="set-checked">29.12.2026 14:32</b></div>
+              <div><span>Последний файл</span><b id="set-lastfile">Глава 03. Пятница.mp3</b></div>
+              <div><span>message_id</span><b id="set-lastmsg">10423</b></div>
+            </div>
+          </div>
+          <div class="section-label">Канал</div>
+          <div class="field">
+            <label>CHANNEL_ID <span class="help" title="@username или id вида -100…">?</span></label>
+            <input type="text" id="ch-input" value="@knigi_zvuk">
+          </div>
+          <div class="two">
+            <div class="field"><label>С индекса</label><input type="text" id="from-input" value="1"></div>
+            <div class="field"><label>По индексу</label><input type="text" id="to-input" value="50"></div>
+          </div>
+          <div class="section-label">Автоматизация канала</div>
+          <div class="sw-row"><span>Проверять новые главы</span><label class="sw"><input type="checkbox" data-pref="check_new" checked><span class="tr"></span></label></div>
+          <div class="sw-row"><span>Автозагрузка</span><label class="sw"><input type="checkbox" data-pref="auto_download" checked><span class="tr"></span></label></div>
+          <div class="sw-row"><span>Автозагрузка на SFTP</span><label class="sw"><input type="checkbox" data-pref="auto_sftp" checked><span class="tr"></span></label></div>
+          <div class="sw-row"><span>Автозагрузка на FTPS</span><label class="sw"><input type="checkbox" data-pref="auto_ftps"><span class="tr"></span></label></div>
+          <div class="sw-row"><span>Очищать локальное после выгрузки</span><label class="sw"><input type="checkbox" data-pref="cleanup_local" checked><span class="tr"></span></label></div>
+          <div class="section-label">Загрузка</div>
+          <div class="two">
+            <div class="field"><label>SCAN_LIMIT</label><input type="text" value="100"></div>
+            <div class="field"><label>Потоков</label><input type="text" value="3"></div>
+          </div>
+          <div class="hint acc" id="ch-hint">Upload-воркер запущен постоянно — выгрузка идёт сама после скачивания.</div>
+        </div>
+
+        <div class="panel" id="tab-telegram">
+          <div class="section-label">Сессия Telegram</div>
+          <div class="auth-ok" id="auth-ok">
+            <span class="av">S</span>
+            <div class="who"><b>Сессия активна</b><span>@sivarius · id 123 456 789</span></div>
+            <button class="btn sm" id="relogin-btn">Войти заново</button>
+          </div>
+
+          <div class="qr-wrap hidden" id="qr-flow">
+            <div class="qr-main">
+              <div class="qr-box"><svg id="qr-svg" viewBox="0 0 25 25" shape-rendering="crispEdges" aria-label="QR-код для входа в Telegram"></svg></div>
+              <div class="qr-side">
+                <div class="qr-state warn" id="qr-state"><span class="dot warn"></span> Ожидание сканирования…</div>
+                <div class="qr-hint">Telegram → Настройки → Устройства → Подключить устройство</div>
+                <div class="qr-timer" id="qr-timer">Код действует 0:48</div>
+                <div class="qr-actions">
+                  <button class="btn sm" id="qr-refresh"><svg class="ic" style="width:13px;height:13px"><use href="#i-refresh"/></svg> Обновить QR</button>
+                  <button class="btn sm" id="qr-scan">Я отсканировал</button>
+                </div>
+              </div>
+            </div>
+            <div class="qr-2fa hidden" id="qr-2fa">
+              <input type="password" placeholder="Пароль 2FA" style="flex:1;min-width:0">
+              <button class="btn sm primary" id="qr-2fa-submit">Подтвердить</button>
+            </div>
+            <div class="small-note">Вход только по QR-коду: <code>POST /api/v1/auth/qr/start</code> → опрос <code>/qr/poll</code>; если у аккаунта включён 2FA, после сканирования появится поле пароля. API_ID/API_HASH встроены в бинарник, номер телефона и SMS-код не нужны.</div>
+          </div>
+
+          <div class="section-label">Прокси</div>
+          <div class="two">
+            <div class="field"><label>Тип</label><select><option>Нет</option><option>MTProxy (sidecar)</option><option selected>SOCKS5</option><option>HTTP (sidecar)</option></select></div>
+            <div class="field"><label>Порт</label><input type="text" value="1080"></div>
+          </div>
+          <div class="field"><label>PROXY_HOST</label><input type="text" value="127.0.0.1"></div>
+          <div class="small-note">HTTP CONNECT и MTProxy требуют sidecar и отклоняются на старте с явной ошибкой.</div>
+
+          <div class="section-label">Файлы</div>
+          <div class="field"><label>Путь сохранения</label><input type="text" value="%USERPROFILE%\Downloads\tgab"></div>
+        </div>
+
+        <div class="panel" id="tab-sftp">
+          <div class="section-label">Сервер</div>
+          <div class="two">
+            <div class="field"><label>SFTP_HOST</label><input type="text" value="sftp.example.com"></div>
+            <div class="field"><label>Порт</label><input type="text" value="22"></div>
+          </div>
+          <div class="field"><label>Логин</label><input type="password" value="bookuser"></div>
+          <div class="field"><label>Пароль</label><input type="password" value="••••••••••"></div>
+          <div class="field"><label>SFTP_REMOTE_DIR</label><input type="text" value="/uploads/knigi"></div>
+          <div class="sw-row"><span>Удалять локальный файл после загрузки</span><label class="sw"><input type="checkbox" checked><span class="tr"></span></label></div>
+          <div class="hint">SFTP: подключение установлено · /uploads/knigi</div>
+        </div>
+
+        <div class="panel" id="tab-ftps">
+          <div class="section-label">Сервер</div>
+          <div class="two">
+            <div class="field"><label>FTPS_HOST</label><input type="text" placeholder="ftps.example.com"></div>
+            <div class="field"><label>Порт</label><input type="text" placeholder="21"></div>
+          </div>
+          <div class="two">
+            <div class="field"><label>Логин</label><input type="password" placeholder="username"></div>
+            <div class="field"><label>Пароль</label><input type="password" placeholder="password"></div>
+          </div>
+          <div class="field"><label>FTPS_REMOTE_DIR</label><input type="text" placeholder="/uploads/books"></div>
+          <div class="two">
+            <div class="field"><label>Кодировка</label><select><option>Авто</option><option>UTF-8</option><option>CP1251</option></select></div>
+            <div class="field"><label>Режим</label><select><option>Явный</option><option>Неявный</option></select></div>
+          </div>
+          <div class="sw-row"><span>Проверять TLS-сертификат</span><label class="sw"><input type="checkbox" checked><span class="tr"></span></label></div>
+          <div class="sw-row"><span>Проверять кэш (SHA-256)</span><label class="sw"><input type="checkbox" checked><span class="tr"></span></label></div>
+          <div class="sw-row"><span>Пассивный режим</span><label class="sw"><input type="checkbox" checked><span class="tr"></span></label></div>
+        </div>
+
+        <div class="s-foot">
+          <button class="btn primary" data-toast="Настройки сохранены">Применить</button>
+          <button class="btn" data-toast="Проверка подключения…">Проверить</button>
+        </div>
+      </section>
+
+      <div class="right">
+        <section class="kpis">
+          <div class="kpi">
+            <div class="k">Скачано <span class="help" title="За текущую сессию">?</span></div>
+            <div class="n"><span id="kpi-dl">128</span> <small id="kpi-dl-sub">/ 156</small></div>
+            <div class="bar"><i id="kpi-dl-bar" style="width:82%"></i></div>
+            <svg class="spark" viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 29 L12 27 L24 28 L36 23 L48 25 L60 18 L72 20 L84 14 L96 16 L108 10 L120 11 L120 34 L0 34Z" fill="none" stroke="#f47a2e" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+          </div>
+          <div class="kpi">
+            <div class="k">Ошибок</div>
+            <div class="n"><span id="kpi-err">2</span> <small>файла</small></div>
+            <div class="bar bad"><i id="kpi-err-bar" style="width:6%"></i></div>
+            <svg class="spark" viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 31 L20 31 L30 29 L40 30 L60 31 L80 29 L90 31 L120 30" fill="none" stroke="#f47a2e" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+          </div>
+          <div class="kpi">
+            <div class="k">Пропущено</div>
+            <div class="n"><span id="kpi-skip">7</span> <small>файлов</small></div>
+            <div class="bar"><i id="kpi-skip-bar" style="width:34%"></i></div>
+            <svg class="spark" viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 25 L12 23 L24 26 L36 22 L48 24 L60 20 L72 22 L84 19 L96 21 L108 18 L120 20" fill="none" stroke="#f47a2e" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+          </div>
+          <div class="kpi">
+            <div class="k">Выгрузка <span class="help" title="Загрузка на SFTP">?</span></div>
+            <div class="n"><span id="kpi-up">126</span> <small id="kpi-up-sub">/ 128</small></div>
+            <div class="bar ok"><i id="kpi-up-bar" style="width:98%"></i></div>
+            <svg class="spark" viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 29 L12 29 L24 27 L36 28 L48 22 L60 24 L72 18 L84 20 L96 14 L108 16 L120 12" fill="none" stroke="#f47a2e" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+          </div>
+        </section>
+
+        <section class="card preview" id="preview">
+          <div class="preview-head">
+            <div class="preview-title">
+              <h2>Предпросмотр</h2>
+              <div class="card-switch" id="preview-switch">
+                <button class="on" data-view="channel"><svg class="ic" style="width:13px;height:13px"><use href="#i-radio"/></svg> Канал</button>
+                <button data-view="remote"><svg class="ic" style="width:13px;height:13px"><use href="#i-folder"/></svg> На сервере</button>
+              </div>
+              <span class="spacer"></span>
+              <button class="btn sm" id="preview-refresh"><svg class="ic" style="width:13px;height:13px"><use href="#i-refresh"/></svg> <span id="preview-refresh-label">Обновить</span></button>
+            </div>
+
+            <div class="toolbar" id="toolbar-channel">
+              <div class="search">
+                <svg class="ic"><use href="#i-search"/></svg>
+                <input type="text" id="q" placeholder="Найти главу…">
+              </div>
+              <div class="filters" id="filters">
+                <button class="on" data-f="all">Все</button>
+                <button data-f="new">Новые</button>
+                <button data-f="done">Скачаны</button>
+                <button data-f="err">Ошибки</button>
+              </div>
+              <span class="spacer"></span>
+              <span class="pill" id="sel-count">выбрано 0</span>
+              <button class="btn sm" id="bulk-dl" disabled><svg class="ic" style="width:13px;height:13px"><use href="#i-download"/></svg> Скачать выбранные</button>
+            </div>
+
+            <div class="toolbar hidden" id="toolbar-remote">
+              <div class="remote-meta"><span class="chip acc" id="remote-target">SFTP</span> <span class="mono" id="remote-dir">/uploads/knigi</span> <span id="remote-meta">18 записей · 29.12.2026 14:30</span></div>
+              <span class="spacer"></span>
+              <span class="chip">только чтение</span>
+            </div>
+          </div>
+
+          <div class="table-scroll" id="scroll-channel">
+            <table>
+              <thead>
+                <tr><th style="width:30px"></th><th>#</th><th>message_id</th><th>Статус</th><th>Название</th><th>Дата</th></tr>
+              </thead>
+              <tbody id="preview-body"></tbody>
+            </table>
+          </div>
+
+          <div class="table-scroll hidden" id="scroll-remote">
+            <table>
+              <thead>
+                <tr><th>scope</th><th>type</th><th>name</th><th>size</th><th>modified</th><th>path</th></tr>
+              </thead>
+              <tbody id="remote-body"></tbody>
+            </table>
+          </div>
+
+          <div class="preview-foot" id="foot-channel">
+            <button class="ib" id="pg-prev" style="width:28px;height:28px"><svg class="ic" style="transform:rotate(180deg)"><use href="#i-chev"/></svg></button>
+            <span id="pg-info">Стр. 1 из 5</span>
+            <button class="ib" id="pg-next" style="width:28px;height:28px"><svg class="ic"><use href="#i-chev"/></svg></button>
+            <span class="spacer"></span>
+            <span class="total" id="pg-total">42 сообщения</span>
+            <label class="pg-size">На странице
+              <select id="page-size">
+                <option value="10" selected>10</option>
+                <option value="25">25</option>
+                <option value="50">50</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="preview-foot hidden" id="foot-remote">
+            <span id="remote-foot">Файлы на удалённом хранилище</span>
+            <span class="spacer"></span>
+            <span class="total">прокрутка внутри бокса</span>
+          </div>
+        </section>
+
+        <div class="bottom">
+          <section class="card mini-card">
+            <div class="mini-head"><h2>Активные задачи</h2><span class="pill" id="task-pill">2 + 1</span></div>
+            <div id="task-list"></div>
+          </section>
+
+          <section class="card mini-card">
+            <div class="mini-head"><h2>Состояние</h2><span class="pill ok"><span class="dot"></span> SSE</span></div>
+            <div class="log" id="log-list">
+              <div><time>14:32:01</time><span class="ok">INFO</span><span>sse: client connected</span></div>
+              <div><time>14:32:04</time><span class="acc">INFO</span><span>download: 10424 → 68% (14.2 / 21.0 МБ)</span></div>
+              <div><time>14:32:06</time><span class="ok">INFO</span><span>upload: piknik/03.mp3 verified sha256</span></div>
+              <div><time>14:32:08</time><span>DEBUG</span><span>status: downloaded=128 failed=2 skipped=7</span></div>
+              <div><time>14:32:11</time><span class="bad">WARN</span><span>FloodWait 34s — concurrency → 1</span></div>
+              <div><time>14:32:12</time><span class="ok">INFO</span><span>channels: check_new persisted (6 channels)</span></div>
+              <div><time>14:32:14</time><span>DEBUG</span><span>auth: telegram.session loaded (authorized)</span></div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="log-drawer" id="log-drawer">
+  <div class="log-drawer-head">
+    <span>Журнал · debug.log.txt · автопрокрутка</span>
+    <button class="ib" id="drawer-close"><svg class="ic"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="log-drawer-body log">
+    <div><time>14:31:58</time><span class="ok">INFO</span><span>download: message_id=10423 complete (24.8 МБ)</span></div>
+    <div><time>14:31:59</time><span class="ok">INFO</span><span>upload: piknik/03.mp3 → /uploads/knigi/piknik/03.mp3 verified sha256</span></div>
+    <div><time>14:32:01</time><span class="ok">INFO</span><span>sse: client connected</span></div>
+    <div><time>14:32:04</time><span class="acc">INFO</span><span>download: message_id=10424 «Глава 04. Зона» → 68% (14.2 / 21.0 МБ)</span></div>
+    <div><time>14:32:08</time><span>DEBUG</span><span>status: downloaded=128 failed=2 skipped=7 concurrency=1/3</span></div>
+    <div><time>14:32:11</time><span class="bad">WARN</span><span>download: message_id=10398 FloodWait 34s — понижаем параллельность до 1</span></div>
+    <div><time>14:32:12</time><span>DEBUG</span><span>ftps: disabled, skip manifest</span></div>
+  </div>
+</div>
+
+<footer class="statusbar">
+  <div class="sb-item"><span class="dot"></span> SSE подключён</div>
+  <div class="sb-sep"></div>
+  <div class="sb-item"><span id="sb-state">Глава 04. Зона.mp3</span><span class="sb-bar"><i id="sb-bar-fill"></i></span> <b id="sb-pct">68%</b> <span>· 3.1 МБ/с · ETA 2 с</span></div>
+  <span class="spacer"></span>
+  <div class="sb-item">Параллельность <b>1 / 3</b></div>
+  <div class="sb-sep"></div>
+  <div class="sb-item"><span class="ok" id="sb-ok">128 ✓</span><span class="bad" id="sb-bad">2 ✗</span></div>
+  <div class="sb-sep"></div>
+  <div class="sb-item">Upload <b id="sb-up">126 / 128</b></div>
+  <div class="sb-sep"></div>
+  <button class="btn sm ghost" id="drawer-btn"><svg class="ic" style="width:13px;height:13px"><use href="#i-terminal"/></svg> Журнал</button>
+</footer>
+
+<div class="toast" id="toast"><span class="dot"></span><span id="toast-text"></span></div>
+
+<script>
+/* ======================= данные-демо ======================= */
+const CHANNELS = {
+  '@knigi_zvuk': {
+    title: 'Книги вслух', letter: 'К', id: -1001234567890, state: 'ok',
+    stateText: 'запущен · мониторинг', newCount: 5, checked: '29.12.2026 14:32',
+    lastFile: 'Глава 03. Пятница.mp3', lastMsg: '10423',
+    remoteDir: '/uploads/knigi', remoteTarget: 'SFTP',
+    prefs: { check_new: true, auto_download: true, auto_sftp: true, auto_ftps: false, cleanup_local: true },
+    range: [1, 50], count: 42, total: 156, dl: 128, err: 2, skip: 7, up: 126,
+    books: ['Пикник на обочине', 'Понедельник начинается в субботу', 'Отель «У погибшего альпиниста»'],
+    running: true
+  },
+  '@fantastika_audio': {
+    title: 'Фантастика', letter: 'Ф', id: -1009876543210, state: 'ok',
+    stateText: 'запущен · мониторинг', newCount: 0, checked: '29.12.2026 14:20',
+    lastFile: 'Глава 18. Финал.mp3', lastMsg: '88214',
+    remoteDir: '/uploads/fantastika', remoteTarget: 'SFTP',
+    prefs: { check_new: true, auto_download: true, auto_sftp: true, auto_ftps: false, cleanup_local: false },
+    range: [1, 18], count: 18, total: 18, dl: 18, err: 0, skip: 1, up: 18,
+    books: ['Солярис', 'Сказка о Тройке'],
+    running: false
+  },
+  '@detektivy': {
+    title: 'Детективы', letter: 'Д', id: -1005550001111, state: 'off',
+    stateText: 'пауза · проверка выключена', newCount: 2, checked: '28.12.2026 22:10',
+    lastFile: 'Глава 12. Алиби.mp3', lastMsg: '55108',
+    remoteDir: '/uploads/detektivy', remoteTarget: 'SFTP',
+    prefs: { check_new: false, auto_download: false, auto_sftp: false, auto_ftps: false, cleanup_local: false },
+    range: [1, 31], count: 31, total: 48, dl: 31, err: 4, skip: 2, up: 29,
+    books: ['Убийство в «Восточном экспрессе»', 'Десять негритят'],
+    running: false
+  },
+  '@detskaya_polka': {
+    title: 'Детская полка', letter: 'Д', id: -1004448889999, state: 'ok',
+    stateText: 'запущен · мониторинг', newCount: 0, checked: '29.12.2026 14:28',
+    lastFile: 'Муми-тролль — Глава 09.mp3', lastMsg: '77012',
+    remoteDir: '/uploads/detskaya', remoteTarget: 'SFTP',
+    prefs: { check_new: true, auto_download: true, auto_sftp: true, auto_ftps: false, cleanup_local: true },
+    range: [1, 24], count: 24, total: 24, dl: 24, err: 0, skip: 0, up: 24,
+    books: ['Муми-тролль и комета', 'Винни-Пух и все-все-все'],
+    running: false
+  },
+  '@istoriya_audio': {
+    title: 'История', letter: 'И', id: -1002223334444, state: 'ok',
+    stateText: 'запущен · мониторинг', newCount: 1, checked: '29.12.2026 14:26',
+    lastFile: 'Лекция 14. Древний Рим.mp3', lastMsg: '41028',
+    remoteDir: '/uploads/istoriya', remoteTarget: 'SFTP',
+    prefs: { check_new: true, auto_download: true, auto_sftp: true, auto_ftps: false, cleanup_local: true },
+    range: [1, 60], count: 60, total: 120, dl: 60, err: 0, skip: 3, up: 60,
+    books: ['История Древнего мира', 'Лекции по античности'],
+    running: false
+  },
+  '@poeziya': {
+    title: 'Поэзия', letter: 'П', id: -1007772223333, state: 'bad',
+    stateText: 'ошибка проверки', newCount: 0, checked: '29.12.2026 13:05',
+    lastFile: 'Сборник 1998 — 04.mp3', lastMsg: '33210',
+    remoteDir: '/uploads/poeziya', remoteTarget: 'FTPS',
+    prefs: { check_new: true, auto_download: false, auto_sftp: false, auto_ftps: true, cleanup_local: true },
+    range: [1, 12], count: 12, total: 12, dl: 12, err: 1, skip: 0, up: 11,
+    books: ['Стихи о Прекрасной Даме', 'Серебряный век'],
+    running: false
+  }
+};
+const ORDER = ['@knigi_zvuk', '@fantastika_audio', '@detektivy', '@detskaya_polka', '@istoriya_audio', '@poeziya'];
+
+let current = '@knigi_zvuk';
+let currentPrefs = { ...CHANNELS[current].prefs };
+let items = [];
+let filtered = [];
+let page = 1;
+let pageSize = 10;
+let filter = 'all';
+const selected = new Set();
+
+function makeItems(ch) {
+  const out = [];
+  const names = ['Из леса', 'На обочине', 'Пятница', 'Зона', 'Бар «У Рыжего»', 'Золотой шар', 'Счастье для всех', 'Эпилог', 'Ведьмак', 'Понедельник', 'Хищные вещи века'];
+  const total = Math.max(ch.count, 48);
+  for (let i = 0; i < total; i++) {
+    const book = ch.books[i % ch.books.length];
+    const num = String(Math.floor(i / ch.books.length) + 1).padStart(2, '0');
+    const suffix = names[i % names.length];
+    const isDone = i < Math.floor(total * 0.55);
+    const isDl = i === Math.floor(total * 0.55);
+    const isErr = ch.err > 0 && i === Math.floor(total * 0.55) + 2;
+    const state = isDone ? 'done' : isErr ? 'err' : isDl ? 'dl' : 'new';
+    const day = i < 24 ? '28.12.2026' : '29.12.2026';
+    const hh = String(9 + Math.floor(i / 6)).padStart(2, '0');
+    const mm = String((i * 7) % 60).padStart(2, '0');
+    out.push({
+      idx: i + 1, msgId: String(ch.id === -1001234567890 ? 10420 + i + 1 : 88000 - i * 3),
+      status: state, title: `${book} — Глава ${num}. ${suffix}`,
+      date: `${day} ${hh}:${mm}`, downloaded: state === 'done' || state === 'dl',
+      remote: state === 'done'
+    });
+  }
+  return out;
+}
+
+const REMOTE = [
+  ['root', 'dir', 'Пикник на обочине', '—', '29.12.2026 13:58', '/piknik'],
+  ['root', 'dir', 'Понедельник начинается в субботу', '—', '29.12.2026 12:04', '/ponedelnik'],
+  ['root', 'file', 'Глава 01. Из леса.mp3', '24.8 МБ', '29.12.2026 13:58', '/piknik/glava-01-iz-lesa.mp3'],
+  ['root', 'file', 'Глава 02. На обочине.mp3', '21.4 МБ', '29.12.2026 13:59', '/piknik/glava-02-na-obochine.mp3'],
+  ['root', 'file', 'Глава 03. Пятница.mp3', '24.8 МБ', '29.12.2026 14:02', '/piknik/glava-03-pyatnitsa.mp3'],
+  ['root', 'file', 'Глава 04. Зона.mp3', '21.0 МБ', '29.12.2026 14:05', '/piknik/glava-04-zona.mp3'],
+  ['root', 'file', 'Глава 05. Бар «У Рыжего».mp3', '18.9 МБ', '29.12.2026 14:08', '/piknik/glava-05-bar-u-ryzhego.mp3'],
+  ['root', 'file', 'Глава 06. Золотой шар.mp3', '22.6 МБ', '29.12.2026 14:11', '/piknik/glava-06-zolotoy-shar.mp3'],
+  ['root', 'file', 'Глава 01. Среди очередей.mp3', '17.2 МБ', '29.12.2026 12:04', '/ponedelnik/glava-01-sredi-ocheredey.mp3'],
+  ['root', 'file', 'Глава 02. Лукоморье.mp3', '19.5 МБ', '29.12.2026 12:09', '/ponedelnik/glava-02-lukomorye.mp3'],
+  ['root', 'file', 'Глава 03. Избушка на курьих ножках.mp3', '20.1 МБ', '29.12.2026 12:14', '/ponedelnik/glava-03-izbushka.mp3'],
+  ['root', 'file', 'Глава 04. Избушка на змеиных ножках.mp3', '21.7 МБ', '29.12.2026 12:19', '/ponedelnik/glava-04-zmeinye-nozhki.mp3'],
+  ['root', 'file', 'Глава 05. Магнус Фёдорович.mp3', '18.3 МБ', '29.12.2026 12:24', '/ponedelnik/glava-05-magnus.mp3'],
+  ['root', 'file', 'Глава 06. Королева Лупита.mp3', '19.9 МБ', '29.12.2026 12:29', '/ponedelnik/glava-06-lupita.mp3'],
+  ['root', 'file', 'Глава 07. Отель «У погибшего альпиниста».mp3', '23.4 МБ', '29.12.2026 12:34', '/otel/glava-07-alpinist.mp3'],
+  ['root', 'file', 'Глава 08. Спальня Алисы.mp3', '20.2 МБ', '29.12.2026 12:39', '/otel/glava-08-alisa.mp3'],
+  ['root', 'file', 'Глава 09. Человек из башни.mp3', '21.1 МБ', '29.12.2026 12:44', '/otel/glava-09-bashnya.mp3'],
+  ['root', 'file', 'Глава 10. Последняя глава.mp3', '22.0 МБ', '29.12.2026 12:49', '/otel/glava-10-last.mp3']
+];
+
+/* ======================= утилиты ======================= */
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => [...document.querySelectorAll(sel)];
+const toast = $('#toast');
+const toastText = $('#toast-text');
+let toastTimer = null;
+function showToast(text) {
+  toastText.textContent = text;
+  toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
+}
+$$('[data-toast]').forEach(el => el.addEventListener('click', e => {
+  e.stopPropagation();
+  showToast(el.dataset.toast);
+}));
+
+/* ======================= каналы ======================= */
+function renderChannelList() {
+  const list = $('#ch-list');
+  list.innerHTML = '';
+  ORDER.forEach(ref => {
+    const c = CHANNELS[ref];
+    const b = document.createElement('button');
+    b.className = 'ch-item' + (ref === current ? ' on' : '');
+    b.dataset.ch = ref;
+    const dotClass = c.state === 'ok' ? 'dot' : c.state === 'off' ? 'dot off' : 'dot bad';
+    const newBadge = c.state === 'bad'
+      ? '<span class="ch-new err">ошибка</span>'
+      : c.newCount > 0
+        ? `<span class="ch-new">+${c.newCount}</span>`
+        : '<span class="ch-new mute">0</span>';
+    b.innerHTML = `
+      <span class="ch-av">${c.letter}</span>
+      <span class="ch-main">
+        <span class="ch-title">${c.title}</span>
+        <span class="ch-ref">${ref}</span>
+      </span>
+      <span class="ch-side"><span class="${dotClass}"></span>${newBadge}</span>`;
+    b.addEventListener('click', () => selectChannel(ref));
+    list.appendChild(b);
+  });
+}
+
+function selectChannel(ref) {
+  current = ref;
+  const c = CHANNELS[ref];
+  currentPrefs = { ...c.prefs };
+
+  // список
+  $$('.ch-item').forEach(el => el.classList.toggle('on', el.dataset.ch === ref));
+
+  // топбар
+  $('#crumb-chan').textContent = ref;
+  $('#title-pill').textContent = `${c.title} · ${c.count} глав`;
+  const pill = $('#run-pill');
+  pill.className = 'pill ' + (c.state === 'ok' ? 'ok' : c.state === 'off' ? '' : 'bad');
+  $('#run-dot').className = 'dot' + (c.state === 'ok' ? '' : c.state === 'off' ? ' off' : ' bad');
+  $('#run-text').textContent = c.stateText;
+
+  // карточка канала в настройках
+  $('#set-av').textContent = c.letter;
+  $('#set-name').textContent = c.title;
+  $('#set-ref').textContent = `${ref} · ${c.id}`;
+  $('#set-checked').textContent = c.checked;
+  $('#set-lastfile').textContent = c.lastFile;
+  $('#set-lastmsg').textContent = c.lastMsg;
+  $('#ch-input').value = ref;
+  $('#from-input').value = c.range[0];
+  $('#to-input').value = c.range[1];
+
+  // префы канала
+  $$('[data-pref]').forEach(inp => { inp.checked = !!currentPrefs[inp.dataset.pref]; });
+  const hint = $('#ch-hint');
+  if (c.state === 'bad') {
+    hint.className = 'hint acc';
+    hint.textContent = 'Проверка не прошла: FloodWait / таймаут соединения. Повторите «Проверить все статусы».';
+  } else if (!currentPrefs.check_new) {
+    hint.className = 'hint acc';
+    hint.textContent = 'Проверка новых глав выключена — канал на паузе, автозагрузка не запускается.';
+  } else {
+    hint.className = 'hint acc';
+    hint.textContent = 'Upload-воркер запущен постоянно — выгрузка идёт сама после скачивания.';
+  }
+
+  // KPI
+  $('#kpi-dl').textContent = c.dl;
+  $('#kpi-dl-sub').textContent = `/ ${c.total}`;
+  $('#kpi-dl-bar').style.width = Math.min(100, Math.round(c.dl / c.total * 100)) + '%';
+  $('#kpi-err').textContent = c.err;
+  $('#kpi-err-bar').style.width = Math.max(4, Math.round(c.err / Math.max(c.total, 1) * 100)) + '%';
+  $('#kpi-skip').textContent = c.skip;
+  $('#kpi-skip-bar').style.width = Math.min(100, Math.round(c.skip / Math.max(c.total, 1) * 100)) + '%';
+  $('#kpi-up').textContent = c.up;
+  $('#kpi-up-sub').textContent = `/ ${c.dl}`;
+  $('#kpi-up-bar').style.width = Math.min(100, Math.round(c.up / Math.max(c.dl, 1) * 100)) + '%';
+
+  // статус-бар
+  $('#sb-ok').textContent = c.dl + ' ✓';
+  $('#sb-bad').textContent = c.err + ' ✗';
+  $('#sb-up').textContent = `${c.up} / ${c.dl}`;
+
+  // удалённый каталог
+  $('#remote-target').textContent = c.remoteTarget;
+  $('#remote-dir').textContent = c.remoteDir;
+  $('#remote-meta').textContent = `18 записей · ${c.checked}`;
+
+  // задачи
+  const taskList = $('#task-list');
+  if (c.running) {
+    $('#task-pill').textContent = '2 + 1';
+    taskList.innerHTML = `
+      <div class="task">
+        <div class="task-top"><span class="task-name">Глава 04. Зона.mp3</span><span class="task-pct">68%</span></div>
+        <div class="bar"><i style="width:68%"></i></div>
+        <div class="task-meta"><span>14.2 / 21.0 МБ</span><span>3.1 МБ/с · ETA 2 с</span></div>
+      </div>
+      <div class="task">
+        <div class="task-top"><span class="task-name">upload → 03.mp3</span><span class="task-pct">100%</span></div>
+        <div class="bar ok"><i style="width:100%"></i></div>
+        <div class="task-meta"><span>подтверждено SHA-256</span><span>0.8 с</span></div>
+      </div>
+      <div class="task">
+        <div class="task-top"><span class="task-name">Глава 05. Бар «У Рыжего».mp3</span><span class="task-pct">в очереди</span></div>
+        <div class="bar"><i style="width:0%"></i></div>
+        <div class="task-meta"><span>ожидает слот</span><span>—</span></div>
+      </div>`;
+    $('#sb-state').textContent = 'Глава 04. Зона.mp3';
+    $('#sb-pct').textContent = '68%';
+    $('#sb-bar-fill').style.width = '68%';
+  } else if (c.state === 'off') {
+    $('#task-pill').textContent = '0';
+    taskList.innerHTML = '<div class="small-note" style="margin:2px 0">Канал на паузе: проверка новых глав выключена, активных задач нет.</div>';
+    $('#sb-state').textContent = 'нет активных загрузок';
+    $('#sb-pct').textContent = '—';
+    $('#sb-bar-fill').style.width = '0%';
+  } else if (c.state === 'bad') {
+    $('#task-pill').textContent = '0';
+    taskList.innerHTML = '<div class="small-note" style="margin:2px 0">Последняя проверка завершилась ошибкой. Активных задач нет.</div>';
+    $('#sb-state').textContent = 'ошибка проверки канала';
+    $('#sb-pct').textContent = '—';
+    $('#sb-bar-fill').style.width = '0%';
+  } else {
+    $('#task-pill').textContent = '0';
+    taskList.innerHTML = '<div class="small-note" style="margin:2px 0">Все главы канала скачаны и выгружены. Активных задач нет.</div>';
+    $('#sb-state').textContent = 'нет активных загрузок';
+    $('#sb-pct').textContent = '—';
+    $('#sb-bar-fill').style.width = '0%';
+  }
+
+  // предпросмотр канала
+  items = makeItems(c);
+  selected.clear();
+  page = 1;
+  if (filter !== 'all' && !items.some(it => it.status === filter)) filter = 'all';
+  $('#q').value = '';
+  setPreviewView('channel');
+  applyFilter();
+  updateSel();
+  showToast(`Канал: ${c.title} (${ref})`);
+}
+
+/* ======================= предпросмотр: канал ======================= */
+function statusChip(state) {
+  if (state === 'done') return '<span class="chip ok">скачано</span>';
+  if (state === 'dl') return '<span class="chip acc">качается</span>';
+  if (state === 'err') return '<span class="chip bad">ошибка</span>';
+  return '<span class="chip">новое</span>';
+}
+function applyFilter() {
+  const term = $('#q').value.trim().toLowerCase();
+  filtered = items.filter(it => {
+    const okF = filter === 'all' || it.status === filter;
+    const okQ = !term || it.title.toLowerCase().includes(term);
+    return okF && okQ;
+  });
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  if (page > pages) page = pages;
+  renderPreview();
+  updateSel();
+}
+function renderPreview() {
+  const body = $('#preview-body');
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const start = (page - 1) * pageSize;
+  const slice = filtered.slice(start, start + pageSize);
+  if (!slice.length) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="6">Ничего не найдено по фильтру.</td></tr>';
+  } else {
+    body.innerHTML = slice.map(it => `
+      <tr data-id="${it.idx}" data-state="${it.status}" class="${selected.has(it.idx) ? 'sel' : ''}">
+        <td><span class="cb"><svg class="ic"><use href="#i-check"/></svg></span></td>
+        <td class="num mono">${it.idx}</td>
+        <td class="mono">${it.msgId}</td>
+        <td>${statusChip(it.status)}</td>
+        <td class="title">${it.title}</td>
+        <td><span class="date">${it.date}</span></td>
+      </tr>`).join('');
+  }
+  body.querySelectorAll('tr[data-id]').forEach(tr => tr.addEventListener('click', () => {
+    const id = Number(tr.dataset.id);
+    if (selected.has(id)) selected.delete(id); else selected.add(id);
+    tr.classList.toggle('sel', selected.has(id));
+    updateSel();
+  }));
+  $('#pg-info').textContent = `Стр. ${page} из ${pages}`;
+  $('#pg-total').textContent = `${filtered.length} из ${items.length} сообщений`;
+  $('#pg-prev').disabled = page <= 1;
+  $('#pg-next').disabled = page >= pages;
+  $('#scroll-channel').scrollTop = 0;
+}
+function updateSel() {
+  $('#sel-count').textContent = 'выбрано ' + selected.size;
+  $('#bulk-dl').disabled = selected.size === 0;
+}
+function setPreviewView(view) {
+  const channel = view === 'channel';
+  $$('#preview-switch button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
+  $('#toolbar-channel').classList.toggle('hidden', !channel);
+  $('#toolbar-remote').classList.toggle('hidden', channel);
+  $('#scroll-channel').classList.toggle('hidden', !channel);
+  $('#scroll-remote').classList.toggle('hidden', channel);
+  $('#foot-channel').classList.toggle('hidden', !channel);
+  $('#foot-remote').classList.toggle('hidden', channel);
+  $('#preview-refresh-label').textContent = channel ? 'Обновить' : 'Обновить каталог';
+  $('#remote-body').parentElement.parentElement.scrollTop = 0;
+}
+$$('#preview-switch button').forEach(b => b.addEventListener('click', () => {
+  setPreviewView(b.dataset.view);
+  if (b.dataset.view === 'remote') renderRemote();
+}));
+function renderRemote() {
+  const c = CHANNELS[current];
+  $('#remote-body').innerHTML = REMOTE.map(r => `
+    <tr>
+      <td class="mono">${r[0]}</td>
+      <td>${r[1] === 'dir' ? '<span class="chip acc">dir</span>' : 'file'}</td>
+      <td>${r[2]}</td>
+      <td class="mono">${r[3]}</td>
+      <td><span class="date">${r[4]}</span></td>
+      <td class="path" title="${c.remoteDir}${r[5]}">${c.remoteDir}${r[5]}</td>
+    </tr>`).join('');
+}
+
+$('#preview-refresh').addEventListener('click', () => {
+  if ($('#scroll-remote').classList.contains('hidden')) {
+    showToast('Предпросмотр канала обновлён: ' + CHANNELS[current].count + ' глав');
+  } else {
+    renderRemote();
+    showToast('Каталог на сервере обновлён');
+  }
+});
+$('#pg-prev').addEventListener('click', () => { if (page > 1) { page--; renderPreview(); } });
+$('#pg-next').addEventListener('click', () => {
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  if (page < pages) { page++; renderPreview(); }
+});
+$('#page-size').addEventListener('change', (e) => {
+  pageSize = Number(e.target.value);
+  page = 1;
+  applyFilter();
+  showToast(`На странице: ${pageSize}`);
+});
+$$('#filters button').forEach(b => b.addEventListener('click', () => {
+  filter = b.dataset.f;
+  $$('#filters button').forEach(x => x.classList.toggle('on', x === b));
+  page = 1;
+  applyFilter();
+}));
+$('#q').addEventListener('input', () => { page = 1; applyFilter(); });
+$('#bulk-dl').addEventListener('click', () => {
+  showToast('Запущено скачивание: ' + selected.size + ' файл(ов)');
+  selected.clear();
+  $$('#preview-body tr.sel').forEach(r => r.classList.remove('sel'));
+  updateSel();
+});
+
+/* ======================= настройки: табы, рельс ======================= */
+const segBtns = $$('.seg [data-seg]');
+function activateTab(id) {
+  segBtns.forEach(b => b.classList.toggle('on', b.dataset.seg === id));
+  $$('.settings .panel').forEach(p => p.classList.toggle('on', p.id === id));
+}
+segBtns.forEach(b => b.addEventListener('click', () => activateTab(b.dataset.seg)));
+$$('.rail-btn[data-tab]').forEach(b => b.addEventListener('click', () => {
+  activateTab(b.dataset.tab);
+  $$('.rail-btn').forEach(x => x.classList.toggle('on', x === b));
+  $('#settings').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  showToast('Открыт раздел: ' + b.querySelector('.tip').textContent);
+}));
+
+// свёртка сайдбара каналов
+const app = $('#app');
+if (window.matchMedia('(max-width: 1240px)').matches) app.classList.remove('ch-open');
+$('#ch-toggle').addEventListener('click', () => {
+  if (window.matchMedia('(max-width: 1240px)').matches) {
+    app.classList.toggle('ch-open');
+  } else {
+    app.classList.toggle('ch-collapsed');
+  }
+});
+$('#refresh-channels').addEventListener('click', () => showToast('Статусы 4 каналов обновлены'));
+
+// префы канала: запоминаем в объекте (демо)
+$$('[data-pref]').forEach(inp => inp.addEventListener('change', () => {
+  currentPrefs[inp.dataset.pref] = inp.checked;
+  CHANNELS[current].prefs[inp.dataset.pref] = inp.checked;
+  if (inp.dataset.pref === 'check_new') renderChannelList();
+}));
+
+/* ======================= QR-вход ======================= */
+const authOk = $('#auth-ok');
+const qrFlow = $('#qr-flow');
+const qrSvg = $('#qr-svg');
+const qrState = $('#qr-state');
+const qrTimer = $('#qr-timer');
+let qrClock = null;
+let qrSeconds = 48;
+
+function drawQr(seed = 7) {
+  // псевдо-QR: три finder-паттерна + детерминированные модули
+  let n = seed * 9301 + 49297;
+  const rand = () => { n = (n * 9301 + 49297) % 233280; return n / 233280; };
+  let rects = '';
+  const inFinder = (r, c) => (r < 7 && c < 7) || (r < 7 && c >= 18) || (r >= 18 && c < 7);
+  for (let r = 0; r < 25; r++) {
+    for (let c = 0; c < 25; c++) {
+      if (inFinder(r, c)) continue;
+      if (rand() > 0.52) rects += `<rect x="${c}" y="${r}" width="1" height="1" fill="#111116"/>`;
+    }
+  }
+  const finder = (x, y) => `<rect x="${x}" y="${y}" width="7" height="7" fill="#111116"/><rect x="${x + 1}" y="${y + 1}" width="5" height="5" fill="#fff"/><rect x="${x + 2}" y="${y + 2}" width="3" height="3" fill="#111116"/>`;
+  qrSvg.innerHTML = `<rect width="25" height="25" fill="#fff"/>${finder(0, 0)}${finder(18, 0)}${finder(0, 18)}${rects}`;
+}
+function startQr(stateText = 'Ожидание сканирования…', stateClass = 'warn', dotClass = 'dot warn') {
+  clearInterval(qrClock);
+  qrSeconds = 48;
+  drawQr(Date.now() % 9973);
+  qrState.className = 'qr-state ' + stateClass;
+  qrState.innerHTML = `<span class="${dotClass}"></span> ${stateText}`;
+  $('#qr-2fa').classList.add('hidden');
+  qrTimer.textContent = 'Код действует 0:48';
+  qrClock = setInterval(() => {
+    qrSeconds--;
+    if (qrSeconds <= 0) {
+      clearInterval(qrClock);
+      qrTimer.textContent = 'Код истёк — обновите QR';
+      qrState.className = 'qr-state warn';
+      qrState.innerHTML = '<span class="dot warn"></span> Код истёк';
+      return;
+    }
+    qrTimer.textContent = 'Код действует 0:' + String(qrSeconds).padStart(2, '0');
+  }, 1000);
+}
+$('#relogin-btn').addEventListener('click', () => {
+  authOk.classList.add('hidden');
+  qrFlow.classList.remove('hidden');
+  startQr();
+  showToast('Запущен QR-вход: POST /api/v1/auth/qr/start');
+});
+$('#qr-refresh').addEventListener('click', () => {
+  startQr();
+  showToast('Новый QR-код запрошен');
+});
+$('#qr-scan').addEventListener('click', () => {
+  // демо: показать ветку "требуется 2FA", затем подтверждение
+  clearInterval(qrClock);
+  qrState.className = 'qr-state warn';
+  qrState.innerHTML = '<span class="dot warn"></span> Требуется пароль 2FA';
+  $('#qr-2fa').classList.remove('hidden');
+  qrTimer.textContent = 'Статус: needs_2fa';
+});
+$('#qr-2fa-submit').addEventListener('click', () => {
+  clearInterval(qrClock);
+  qrState.className = 'qr-state ok';
+  qrState.innerHTML = '<span class="dot"></span> Авторизовано';
+  qrTimer.textContent = 'Статус: authorized';
+  setTimeout(() => {
+    qrFlow.classList.add('hidden');
+    authOk.classList.remove('hidden');
+    $('#qr-2fa').classList.add('hidden');
+    showToast('Вход выполнен: сессия активна');
+  }, 700);
+});
+
+/* ======================= журнал, старт/стоп ======================= */
+const drawer = $('#log-drawer');
+$('#drawer-btn').addEventListener('click', () => drawer.classList.toggle('open'));
+$('#drawer-toggle').addEventListener('click', () => drawer.classList.toggle('open'));
+$('#drawer-close').addEventListener('click', () => drawer.classList.remove('open'));
+
+const startBtn = $('#start-btn');
+let running = true;
+startBtn.addEventListener('click', () => {
+  const c = CHANNELS[current];
+  running = !running;
+  startBtn.innerHTML = running
+    ? '<svg class="ic"><use href="#i-play"/></svg> Начать скачивание'
+    : '<svg class="ic"><use href="#i-play"/></svg> Остановить скачивание';
+  if (running) {
+    c.running = true;
+    if (c.state === 'off') c.state = 'ok';
+    c.stateText = 'запущен · мониторинг';
+    $('#run-pill').className = 'pill ok';
+    $('#run-dot').className = 'dot';
+    $('#run-text').textContent = c.stateText;
+    renderChannelList();
+    showToast('Скачивание запущено: ' + current);
+  } else {
+    c.running = false;
+    c.stateText = 'остановлен';
+    $('#run-pill').className = 'pill';
+    $('#run-dot').className = 'dot off';
+    $('#run-text').textContent = c.stateText;
+    showToast('Скачивание остановлено');
+  }
+});
+
+/* ======================= старт ======================= */
+renderChannelList();
+renderRemote();
+selectChannel('@knigi_zvuk');
+
+// скрыть тост при первом выборе канала на старте
+toast.classList.remove('show');
+
+// хэш-состояния для демо/скриншотов: #remote, #qr, #ch=<ref>, #size=25
+(function applyHash() {
+  const h = location.hash.replace('#', '');
+  if (!h) return;
+  const params = new URLSearchParams(h.replace(/;/g, '&'));
+  if (params.get('ch') && CHANNELS[params.get('ch')]) selectChannel(params.get('ch'));
+  if (params.get('size')) {
+    const sel = $('#page-size');
+    [...sel.options].forEach(o => { if (o.value === params.get('size')) sel.value = params.get('size'); });
+    sel.dispatchEvent(new Event('change'));
+  }
+  if (params.get('view') === 'remote') {
+    setPreviewView('remote');
+    renderRemote();
+  }
+  if (params.get('tab')) activateTab(params.get('tab'));
+  if (params.get('qr') === '1') {
+    authOk.classList.add('hidden');
+    qrFlow.classList.remove('hidden');
+    startQr();
+  }
+  toast.classList.remove('show');
+})();
+</script>
+</body>
+</html>

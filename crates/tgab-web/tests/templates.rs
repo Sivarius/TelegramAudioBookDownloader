@@ -166,12 +166,20 @@ fn index_renders_every_legacy_form_field_and_ui_string() {
         assert!(html.contains(action), "rendered index is missing {action}");
     }
 
-    // Russian UI strings unchanged from the legacy template.
+    // Russian UI strings of the console redesign (QR login, channel sidebar,
+    // single preview card with channel/remote switch).
     for text in [
-        "TeleGaParser",
-        "Авторизация Telegram, выбор канала, скачивание и выгрузка аудио.",
-        "Тёмная тема",
-        "История каналов",
+        "TelegramAudioBookDownloader",
+        "Каналы",
+        "Настройки",
+        "Пульт",
+        "Вход",
+        "Предпросмотр",
+        "На сервере",
+        "Сессия Telegram",
+        "Получить QR-код",
+        "Обновить QR",
+        "Вход только по QR-коду",
         "Запомнить меня",
         "Загружать на SFTP",
         "Загружать на FTPS",
@@ -185,8 +193,6 @@ fn index_renders_every_legacy_form_field_and_ui_string() {
         "Начать скачивание",
         "Начать загрузку",
         "Стоп сервер",
-        "Авторизоваться",
-        "Предпросмотр аудио",
         "Статус:",
         "Запущен",
         "Обновлено: 2026-12-29 12:00:00",

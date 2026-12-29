@@ -137,6 +137,32 @@ export function applyStatusPayload(status) {
     runState.textContent = status.running ? 'Запущен' : 'Остановлен';
     runState.className = status.running ? 'run' : 'stop';
   }
+  const runPill = byId('run-pill');
+  if (runPill) runPill.classList.toggle('ok', !!status.running);
+
+  const downloaded = Number(status.downloaded || 0);
+  const failed = Number(status.failed || 0);
+  const skipped = Number(status.skipped || 0);
+  const totalSeen = Math.max(1, downloaded + failed + skipped);
+  setText('kpi-downloaded', String(downloaded));
+  setText('kpi-failed', String(failed));
+  setText('kpi-skipped', String(skipped));
+  setText('kpi-uploaded', String(Number(status.sftp_uploaded || 0)));
+  const dlBar = byId('kpi-download-bar');
+  if (dlBar) dlBar.style.width = `${Math.max(0, Math.min(100, Number(status.progress_percent || 0)))}%`;
+  const errBar = byId('kpi-failed-bar');
+  if (errBar) errBar.style.width = `${Math.max(0, Math.min(100, Math.round((failed / totalSeen) * 100)))}%`;
+  const skipBar = byId('kpi-skipped-bar');
+  if (skipBar) skipBar.style.width = `${Math.max(0, Math.min(100, Math.round((skipped / totalSeen) * 100)))}%`;
+  const upBar = byId('kpi-upload-bar');
+  if (upBar) upBar.style.width = `${Math.max(0, Math.min(100, Number(status.upload_progress_percent || 0)))}%`;
+
+  const taskPill = byId('task-count-pill');
+  if (taskPill) {
+    const dlCount = Object.keys(status.file_progresses || {}).length;
+    const upCount = Object.keys(status.upload_file_progresses || {}).length;
+    taskPill.textContent = String(dlCount + upCount);
+  }
 
   setText('status-message', `Сообщение: ${status.message || ''}`);
 

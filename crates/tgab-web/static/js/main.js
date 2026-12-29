@@ -1,12 +1,24 @@
-import { byId } from './utils.js';
+import { byId, escapeHtml } from './utils.js';
 import { applyStatusPayload, updateRunButtons } from './status.js';
 
+/* ─── toast ─────────────────────────────────────────────────────────── */
+let toastTimer = null;
+function showToast(text) {
+  const toast = byId('toast');
+  const label = byId('toast-text');
+  if (!toast || !label) return;
+  label.textContent = text;
+  toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 2400);
+}
+
+/* ─── form actions (server-rendered HTML swap) ──────────────────────── */
 async function runFormAction(action) {
   const form = document.querySelector('form');
   if (!form) return;
 
-  // Use URL-encoded data instead of multipart/form-data
-  // to avoid python-multipart hanging on Python 3.14
+  // URL-encoded body keeps the handler contract identical to the legacy form.
   const formData = new FormData(form);
   const params = new URLSearchParams();
   for (const [key, value] of formData.entries()) {
@@ -27,30 +39,27 @@ async function runFormAction(action) {
     const contentType = String(response.headers.get('content-type') || '').toLowerCase();
     const text = await response.text();
 
-    console.log('[runFormAction] action:', action, 'status:', response.status, 'contentType:', contentType, 'bodyLength:', text?.length);
-
     if (!contentType.includes('text/html')) {
       const target = byId('result-message');
       if (target) target.textContent = text || '';
+      showResultToast(text || '');
       return;
     }
 
     const doc = new DOMParser().parseFromString(text, 'text/html');
 
-    // Update result-message inside result-banner
     const srcMsg = doc.querySelector('#result-message');
     const tgtBanner = byId('result-banner');
     const tgtMsg = byId('result-message');
     if (srcMsg && tgtMsg) {
       tgtMsg.innerHTML = srcMsg.innerHTML;
       if (tgtBanner) {
-        const hasContent = srcMsg.innerHTML.trim();
-        tgtBanner.classList.toggle('show', !!hasContent);
+        tgtBanner.classList.toggle('show', !!srcMsg.innerHTML.trim());
       }
+      showResultToast(srcMsg.textContent || '');
     }
 
-    // Update need-code-hint and need-password-hint banners
-    ['need-code-hint', 'need-password-hint'].forEach(id => {
+    ['need-code-hint', 'need-password-hint'].forEach((id) => {
       const src = doc.querySelector(`#${id}`);
       const tgt = byId(id);
       if (src && tgt) {
@@ -62,7 +71,6 @@ async function runFormAction(action) {
       }
     });
 
-    // Update preview tables
     const previewMap = [
       ['#preview-table-body', 'preview-table-body'],
       ['#remote-preview-table-body', 'remote-preview-table-body'],
@@ -73,14 +81,24 @@ async function runFormAction(action) {
       const target = byId(targetId);
       if (src && target) target.innerHTML = src.innerHTML;
     });
-    previewCurrentPage = 1;
-    renderPreviewPage();
+
+    // Server may echo the channel status fields back.
+    const srcUpdated = doc.querySelector('#status-updated');
+    const tgtUpdated = byId('status-updated');
+    if (srcUpdated && tgtUpdated) tgtUpdated.textContent = srcUpdated.textContent;
+
+    refreshPreviewAfterAction();
     await refreshDebugLogs();
   } catch (error) {
-    console.error('[runFormAction] error:', error);
     const target = byId('result-message');
     if (target) target.textContent = `Результат: ошибка запроса (${error})`;
+    showToast(`Ошибка запроса: ${error}`);
   }
+}
+
+function showResultToast(text) {
+  const clean = String(text || '').trim();
+  if (clean) showToast(clean);
 }
 
 function submitControlAction(action) {
@@ -90,11 +108,16 @@ function submitControlAction(action) {
   runFormAction(action);
 }
 
+/* ─── theme & tabs ──────────────────────────────────────────────────── */
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
   const button = byId('theme-toggle');
-  if (!button) return;
-  button.textContent = theme === 'dark' ? 'Светлая тема' : 'Тёмная тема';
+  if (button) {
+    const label = theme === 'dark' ? 'Светлая тема' : 'Тёмная тема';
+    const tip = button.querySelector('.tip');
+    if (tip) tip.textContent = label;
+    button.title = label;
+  }
 }
 
 function activateTab(tabId) {
@@ -129,6 +152,173 @@ function toggleProxyFields() {
   if (netGroup) netGroup.classList.toggle('hidden', type !== 'socks5' && type !== 'http');
 }
 
+/* ─── saved channels sidebar ────────────────────────────────────────── */
+let channelItems = [];
+let selectedChannelRef = '';
+
+const CHANNEL_PREFS = [
+  ['check_new', 'Проверять новые главы'],
+  ['auto_download', 'Автозагрузка'],
+  ['auto_sftp', 'Автозагрузка на SFTP'],
+  ['auto_ftps', 'Автозагрузка на FTPS'],
+  ['cleanup_local', 'Очищать локальное после выгрузки'],
+];
+
+function channelStatusClass(item) {
+  if (item.last_error) return 'bad';
+  if (!item.check_new) return 'off';
+  return 'ok';
+}
+
+function channelBadge(item) {
+  if (item.last_error) return '<span class="ch-new err">ошибка</span>';
+  if (item.has_new_audio) return '<span class="ch-new">новые</span>';
+  if (!item.check_new) return '<span class="ch-new mute">пауза</span>';
+  return '<span class="ch-new mute">0</span>';
+}
+
+function renderChannelList() {
+  const list = byId('channel-menu-list');
+  const count = byId('channel-count');
+  if (!list) return;
+  if (count) count.textContent = String(channelItems.length);
+
+  if (!channelItems.length) {
+    list.innerHTML = '<div class="ch-empty">Нет сохранённых каналов. Укажите CHANNEL_ID и запустите проверку/предпросмотр.</div>';
+    return;
+  }
+
+  list.innerHTML = channelItems.map((item) => {
+    const ref = item.channel_ref || '';
+    const title = item.channel_title || ref || 'канал';
+    const letter = (title.trim()[0] || '#').toUpperCase();
+    const on = ref === selectedChannelRef ? ' on' : '';
+    const dot = channelStatusClass(item);
+    return `
+      <button type="button" class="ch-item${on}" data-channel-ref="${escapeHtml(ref)}">
+        <span class="ch-av">${escapeHtml(letter)}</span>
+        <span class="ch-main">
+          <span class="ch-title">${escapeHtml(title)}</span>
+          <span class="ch-ref">${escapeHtml(ref)}</span>
+        </span>
+        <span class="ch-side"><span class="dot ${dot === 'ok' ? '' : dot}"></span>${channelBadge(item)}</span>
+      </button>`;
+  }).join('');
+
+  list.querySelectorAll('.ch-item').forEach((button) => {
+    button.addEventListener('click', () => {
+      const item = channelItems.find((entry) => entry.channel_ref === button.dataset.channelRef);
+      if (item) selectChannel(item);
+    });
+  });
+}
+
+function renderChannelPrefs(item) {
+  const box = byId('channel-prefs');
+  if (!box) return;
+  if (!item) {
+    box.innerHTML = '<div class="small-note">Выберите сохранённый канал слева, чтобы менять его флаги мониторинга.</div>';
+    return;
+  }
+
+  const rows = CHANNEL_PREFS.map(([key, label]) => `
+    <div class="sw-row">
+      <span>${escapeHtml(label)}</span>
+      <label class="sw"><input type="checkbox" data-channel-pref="${key}" ${item[key] ? 'checked' : ''}><span class="tr"></span></label>
+    </div>`).join('');
+
+  box.innerHTML = `
+    <div class="ch-prefs">
+      ${rows}
+      <div class="actions-inline">
+        <button type="button" class="btn sm primary" id="channel-prefs-save">Сохранить настройки канала</button>
+        <button type="button" class="btn sm danger" id="channel-prefs-delete">Удалить канал</button>
+      </div>
+    </div>`;
+
+  byId('channel-prefs-save')?.addEventListener('click', async () => {
+    const form = document.querySelector('form');
+    if (!form) return;
+    const data = new FormData(form);
+    data.set('channel_ref', item.channel_ref || '');
+    data.set('channel_id', String(item.channel_id || 0));
+    data.set('channel_title', item.channel_title || '');
+    CHANNEL_PREFS.forEach(([key]) => {
+      const input = box.querySelector(`input[data-channel-pref="${key}"]`);
+      data.set(key, input && input.checked ? '1' : '0');
+    });
+    try {
+      const response = await fetch('/channels_preferences_update', { method: 'POST', body: data });
+      const result = await response.json();
+      setChannelStatusText(result.message || '');
+      showToast(result.message || 'Настройки канала сохранены.');
+      await loadChannelMenu(false);
+    } catch (error) {
+      showToast(`Ошибка сохранения канала: ${error}`);
+    }
+  });
+
+  byId('channel-prefs-delete')?.addEventListener('click', async () => {
+    if (!window.confirm(`Удалить канал ${item.channel_ref} из сохранённых?`)) return;
+    const data = new FormData();
+    data.set('channel_ref', item.channel_ref || '');
+    try {
+      const response = await fetch('/channels_delete', { method: 'POST', body: data });
+      const result = await response.json();
+      setChannelStatusText(result.message || '');
+      showToast(result.message || 'Канал удалён.');
+      if (selectedChannelRef === item.channel_ref) selectedChannelRef = '';
+      await loadChannelMenu(false);
+    } catch (error) {
+      showToast(`Ошибка удаления канала: ${error}`);
+    }
+  });
+}
+
+function setChannelStatusText(text) {
+  const status = byId('channel-menu-status');
+  if (status && text) status.textContent = text;
+}
+
+function selectChannel(item, announce = true) {
+  selectedChannelRef = item.channel_ref || '';
+
+  const channelInput = byId('channel_id');
+  if (channelInput) channelInput.value = selectedChannelRef;
+
+  const crumb = byId('channel-crumb');
+  if (crumb) crumb.textContent = selectedChannelRef;
+  const titlePill = byId('channel-title-pill');
+  if (titlePill) titlePill.textContent = `${item.channel_title || selectedChannelRef} · ${item.status || 'канал'}`;
+
+  const name = byId('set-name');
+  if (name) name.textContent = item.channel_title || selectedChannelRef;
+  const ref = byId('set-ref');
+  if (ref) ref.textContent = `${selectedChannelRef} · ${item.channel_id || 0}`;
+  const checked = byId('set-checked');
+  if (checked) checked.textContent = item.last_checked_at || 'никогда';
+  const lastFile = byId('set-lastfile');
+  if (lastFile) lastFile.textContent = item.last_file_path || '—';
+  const lastMsg = byId('set-lastmsg');
+  if (lastMsg) lastMsg.textContent = String(item.last_message_id || 0);
+  const avatar = byId('set-av');
+  if (avatar) avatar.textContent = ((item.channel_title || selectedChannelRef || '#').trim()[0] || '#').toUpperCase();
+
+  const cleanupSftp = byId('cleanup_local_after_sftp');
+  const cleanupFtps = byId('cleanup_local_after_ftps');
+  if (cleanupSftp) cleanupSftp.checked = !!item.cleanup_local;
+  if (cleanupFtps) cleanupFtps.checked = !!item.cleanup_local;
+
+  const statusFile = byId('status-file');
+  if (statusFile) statusFile.textContent = `Последний файл: ${item.last_file_path || ''}`;
+  const statusCurrent = byId('status-current');
+  if (statusCurrent) statusCurrent.textContent = `Текущий message_id: ${item.last_message_id || ''}`;
+
+  renderChannelPrefs(item);
+  renderChannelList();
+  if (announce) showToast(`Канал: ${item.channel_title || selectedChannelRef}`);
+}
+
 async function loadChannelMenu(refresh = false) {
   const form = document.querySelector('form');
   const status = byId('channel-menu-status');
@@ -137,115 +327,220 @@ async function loadChannelMenu(refresh = false) {
 
   const data = new FormData(form);
   data.set('refresh', refresh ? '1' : '0');
-  status.textContent = refresh ? 'Проверка каналов...' : 'Чтение кэша каналов...';
-  list.innerHTML = '';
+  status.textContent = refresh ? 'Проверка каналов…' : 'Чтение кэша каналов…';
 
   try {
     const response = await fetch('/channels_status', { method: 'POST', body: data });
     const payload = await response.json();
+    channelItems = Array.isArray(payload.items) ? payload.items : [];
     status.textContent = payload.message || '';
 
-    if (!payload.items || payload.items.length === 0) {
-      list.innerHTML = '<div class="sub">Нет сохранённых каналов.</div>';
-      return;
+    if (!selectedChannelRef) {
+      const match = channelItems.find((item) => item.channel_ref === (byId('channel_id')?.value || '').trim());
+      if (match) selectChannel(match, false);
+      else if (channelItems.length) selectChannel(channelItems[0], false);
+      else renderChannelPrefs(null);
+    } else {
+      const match = channelItems.find((item) => item.channel_ref === selectedChannelRef);
+      if (match) {
+        const name = byId('set-name');
+        if (name) name.textContent = match.channel_title || selectedChannelRef;
+      }
     }
-
-    payload.items.forEach((item) => {
-      const row = document.createElement('div');
-      row.className = 'channel-item';
-
-      const left = document.createElement('div');
-      left.className = 'channel-meta';
-      left.innerHTML = `<div><strong>${item.channel_title || item.channel_ref}</strong></div><div class="mono">${item.channel_ref}</div><div class="sub">${item.status || ''}</div><div class="sub">Последняя проверка: ${item.last_checked_at || 'никогда'}</div>`;
-
-      const rightWrap = document.createElement('div');
-      rightWrap.className = 'channel-actions';
-
-      const badge = document.createElement('span');
-      badge.className = `badge ${item.has_new_audio ? 'ok' : 'warn'}`;
-      badge.textContent = item.has_new_audio ? 'Новые есть' : 'Новых нет';
-
-      const selectBtn = document.createElement('button');
-      selectBtn.type = 'button';
-      selectBtn.className = 'btn secondary xs';
-      selectBtn.textContent = 'Выбрать';
-      selectBtn.addEventListener('click', () => {
-        const channelId = byId('channel_id');
-        if (channelId) channelId.value = item.channel_ref || '';
-        const cleanupSftp = byId('cleanup_local_after_sftp');
-        const cleanupFtps = byId('cleanup_local_after_ftps');
-        if (cleanupSftp) cleanupSftp.checked = !!item.cleanup_local;
-        if (cleanupFtps) cleanupFtps.checked = !!item.cleanup_local;
-        const statusFile = byId('status-file');
-        const statusCurrent = byId('status-current');
-        if (statusFile) statusFile.textContent = `Последний файл: ${item.last_file_path || ''}`;
-        if (statusCurrent) statusCurrent.textContent = `Текущий message_id: ${item.last_message_id || ''}`;
-      });
-
-      const prefWrap = document.createElement('div');
-      prefWrap.className = 'channel-prefs';
-      prefWrap.innerHTML = `
-        <label class="check-row"><input type="checkbox" data-pref="check_new">Проверять новые главы</label>
-        <label class="check-row"><input type="checkbox" data-pref="auto_download">Включить автозагрузку</label>
-        <label class="check-row"><input type="checkbox" data-pref="auto_sftp">Включить автозагрузку на SFTP</label>
-        <label class="check-row"><input type="checkbox" data-pref="auto_ftps">Включить автозагрузку на FTPS</label>
-        <label class="check-row"><input type="checkbox" data-pref="cleanup_local">Очистка локального после выгрузки</label>
-      `;
-
-      prefWrap.querySelector('input[data-pref="check_new"]').checked = !!item.check_new;
-      prefWrap.querySelector('input[data-pref="auto_download"]').checked = !!item.auto_download;
-      prefWrap.querySelector('input[data-pref="auto_sftp"]').checked = !!item.auto_sftp;
-      prefWrap.querySelector('input[data-pref="auto_ftps"]').checked = !!item.auto_ftps;
-      prefWrap.querySelector('input[data-pref="cleanup_local"]').checked = !!item.cleanup_local;
-
-      const saveBtn = document.createElement('button');
-      saveBtn.type = 'button';
-      saveBtn.className = 'btn secondary xs';
-      saveBtn.textContent = 'Сохранить';
-      saveBtn.addEventListener('click', async () => {
-        const saveData = new FormData(document.querySelector('form'));
-        saveData.set('channel_ref', item.channel_ref || '');
-        saveData.set('channel_id', String(item.channel_id || 0));
-        saveData.set('channel_title', item.channel_title || '');
-        saveData.set('check_new', prefWrap.querySelector('input[data-pref="check_new"]').checked ? '1' : '0');
-        saveData.set('auto_download', prefWrap.querySelector('input[data-pref="auto_download"]').checked ? '1' : '0');
-        saveData.set('auto_sftp', prefWrap.querySelector('input[data-pref="auto_sftp"]').checked ? '1' : '0');
-        saveData.set('auto_ftps', prefWrap.querySelector('input[data-pref="auto_ftps"]').checked ? '1' : '0');
-        saveData.set('cleanup_local', prefWrap.querySelector('input[data-pref="cleanup_local"]').checked ? '1' : '0');
-
-        const response = await fetch('/channels_preferences_update', { method: 'POST', body: saveData });
-        const result = await response.json();
-        status.textContent = result.message || '';
-      });
-
-      const delBtn = document.createElement('button');
-      delBtn.type = 'button';
-      delBtn.className = 'btn secondary xs';
-      delBtn.textContent = 'Удалить';
-      delBtn.addEventListener('click', async () => {
-        const deleteData = new FormData();
-        deleteData.set('channel_ref', item.channel_ref || '');
-        const response = await fetch('/channels_delete', { method: 'POST', body: deleteData });
-        const result = await response.json();
-        status.textContent = result.message || '';
-        await loadChannelMenu(false);
-      });
-
-      rightWrap.appendChild(badge);
-      rightWrap.appendChild(selectBtn);
-      rightWrap.appendChild(saveBtn);
-      rightWrap.appendChild(delBtn);
-
-      row.appendChild(left);
-      row.appendChild(prefWrap);
-      row.appendChild(rightWrap);
-      list.appendChild(row);
-    });
+    renderChannelList();
   } catch (error) {
     status.textContent = `Ошибка загрузки списка: ${error}`;
+    channelItems = [];
+    renderChannelList();
   }
 }
 
+/* ─── QR login ──────────────────────────────────────────────────────── */
+let qrPollTimer = null;
+let qrCountdownTimer = null;
+let qrSeconds = 0;
+
+function setQrStatus(text, tone) {
+  const box = byId('qr-status');
+  const label = byId('qr-status-text');
+  if (box) box.className = `qr-state ${tone || 'warn'}`;
+  if (label) label.textContent = text;
+  const dot = box?.querySelector('.dot');
+  if (dot) dot.className = `dot ${tone === 'ok' ? '' : tone === 'bad' ? 'bad' : tone === 'warn' ? 'warn' : ''}`;
+}
+
+function setAuthView(authorized, user) {
+  const authOk = byId('auth-ok');
+  const qrFlow = byId('qr-flow');
+  if (authOk) authOk.classList.toggle('hidden', !authorized);
+  if (qrFlow) qrFlow.classList.toggle('hidden', authorized);
+  if (authorized) {
+    const who = byId('auth-user');
+    if (who) {
+      const username = user && user.username ? `@${user.username}` : 'вход выполнен';
+      const idPart = user && user.user_id ? ` · id ${user.user_id}` : '';
+      who.textContent = `${username}${idPart}`;
+    }
+  } else {
+    const box = byId('qr-box');
+    if (box) box.innerHTML = '';
+    const timer = byId('qr-timer');
+    if (timer) timer.textContent = '';
+    const twofa = byId('qr-2fa');
+    if (twofa) twofa.classList.add('hidden');
+    setQrStatus('Вход не выполнен', 'warn');
+  }
+}
+
+function stopQrTimers() {
+  clearInterval(qrPollTimer);
+  clearInterval(qrCountdownTimer);
+  qrPollTimer = null;
+  qrCountdownTimer = null;
+}
+
+function startQrCountdown() {
+  clearInterval(qrCountdownTimer);
+  qrSeconds = 60;
+  const timer = byId('qr-timer');
+  const tick = () => {
+    if (timer) timer.textContent = qrSeconds > 0 ? `Код действует 0:${String(qrSeconds).padStart(2, '0')}` : 'Код истёк — обновите QR';
+    if (qrSeconds <= 0) {
+      clearInterval(qrCountdownTimer);
+      qrCountdownTimer = null;
+      clearInterval(qrPollTimer);
+      qrPollTimer = null;
+      setQrStatus('Код истёк', 'bad');
+      return;
+    }
+    qrSeconds -= 1;
+  };
+  tick();
+  qrCountdownTimer = setInterval(tick, 1000);
+}
+
+function handleQrPayload(payload) {
+  if (!payload) return;
+  if (payload.svg) {
+    const box = byId('qr-box');
+    if (box) box.innerHTML = payload.svg;
+  }
+  const status = payload.status;
+  if (status === 'waiting' || status === 'token') {
+    setQrStatus('Ожидание сканирования…', 'warn');
+    const box = byId('qr-box');
+    const empty = box && !box.querySelector('svg');
+    if (empty && payload.url && window.QRCode) {
+      // no-op: the server renders the QR SVG itself
+    }
+    if (!qrCountdownTimer) startQrCountdown();
+    return;
+  }
+  if (status === 'migrated') {
+    setQrStatus(`Переезд на DC ${payload.dc_id || '?'}…`, 'warn');
+    return;
+  }
+  if (status === 'needs_2fa') {
+    setQrStatus('Требуется пароль 2FA', 'warn');
+    byId('qr-2fa')?.classList.remove('hidden');
+    return;
+  }
+  if (status === 'authorized') {
+    stopQrTimers();
+    setAuthView(true, { username: payload.username, user_id: payload.user_id });
+    showToast('Вход выполнен: сессия активна');
+    return;
+  }
+  if (payload.error) {
+    setQrStatus(String(payload.error), 'bad');
+    stopQrTimers();
+  }
+}
+
+async function pollQrOnce() {
+  try {
+    const response = await fetch('/api/v1/auth/qr/poll', { method: 'POST', cache: 'no-store' });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      handleQrPayload(payload);
+      return;
+    }
+    handleQrPayload(payload);
+  } catch (error) {
+    setQrStatus(`Ошибка опроса: ${error}`, 'bad');
+  }
+}
+
+async function startQrFlow() {
+  stopQrTimers();
+  setQrStatus('Запрос QR-кода…', 'warn');
+  const twofa = byId('qr-2fa');
+  if (twofa) twofa.classList.add('hidden');
+  try {
+    const response = await fetch('/api/v1/auth/qr/start', { method: 'POST', cache: 'no-store' });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      setQrStatus(payload.error || `Ошибка запуска QR (${response.status})`, 'bad');
+      return;
+    }
+    startQrCountdown();
+    handleQrPayload(payload);
+    qrPollTimer = setInterval(pollQrOnce, 2000);
+  } catch (error) {
+    setQrStatus(`Ошибка запуска QR: ${error}`, 'bad');
+  }
+}
+
+async function loadAuthStatus() {
+  try {
+    const response = await fetch('/api/v1/auth/status', { cache: 'no-store' });
+    const payload = await response.json().catch(() => ({}));
+    setAuthView(!!payload.authorized, payload.user || null);
+  } catch {
+    setAuthView(false, null);
+  }
+}
+
+function bindQrActions() {
+  byId('qr-start-btn')?.addEventListener('click', startQrFlow);
+  byId('qr-refresh-btn')?.addEventListener('click', startQrFlow);
+  byId('relogin-btn')?.addEventListener('click', () => {
+    setAuthView(false, null);
+    startQrFlow();
+  });
+  byId('qr-password-btn')?.addEventListener('click', submitQrPassword);
+  byId('qr-password-input')?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') submitQrPassword();
+  });
+}
+
+async function submitQrPassword() {
+  const input = byId('qr-password-input');
+  const password = input ? input.value : '';
+  if (!password) {
+    setQrStatus('Введите пароль 2FA', 'bad');
+    return;
+  }
+  try {
+    const response = await fetch('/api/v1/auth/qr/password', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      setQrStatus(payload.error || 'Пароль отклонён', 'bad');
+      return;
+    }
+    if (input) input.value = '';
+    handleQrPayload(payload);
+  } catch (error) {
+    setQrStatus(`Ошибка входа: ${error}`, 'bad');
+  }
+}
+
+/* ─── debug log ─────────────────────────────────────────────────────── */
 async function refreshDebugLogs() {
   const toggle = byId('debug-toggle');
   const box = byId('debug-box');
@@ -272,7 +567,6 @@ async function refreshDebugLogs() {
     if (autoScroll) {
       pre.scrollTop = pre.scrollHeight;
     } else {
-      // Keep reading position when autoscroll is off
       const maxScroll = Math.max(0, pre.scrollHeight - pre.clientHeight);
       pre.scrollTop = Math.min(prevScrollTop, maxScroll);
     }
@@ -315,6 +609,7 @@ async function applyDownloadNewRange(enabled) {
     toInput.value = payload.to_index || '';
     if (status && payload.message) status.textContent = payload.message;
     if (result && payload.message) result.textContent = `Результат: ${payload.message}`;
+    if (payload.message) showToast(payload.message);
     fromInput.disabled = true;
     toInput.disabled = true;
   } catch {
@@ -322,11 +617,11 @@ async function applyDownloadNewRange(enabled) {
   }
 }
 
+/* ─── SSE status stream ─────────────────────────────────────────────── */
 function connectStatusStream() {
   if (!window.EventSource) return;
 
-  // v2 SSE endpoint: frames are named `state`, `progress` and `log`; the
-  // stream opens with the current status snapshot as a `state` event.
+  // v2 SSE endpoint: named `state`, `progress` and `log` events.
   const eventSource = new EventSource('/api/v1/events');
 
   const handleStateEvent = (event) => {
@@ -339,34 +634,33 @@ function connectStatusStream() {
   };
 
   eventSource.addEventListener('state', handleStateEvent);
-  // Fallback for unnamed frames (e.g. a proxy that strips event names).
   eventSource.onmessage = handleStateEvent;
 }
 
-function bindPrimaryActions() {
-  const downloadBtn = byId('download-toggle-btn');
+/* ─── primary actions ───────────────────────────────────────────────── */
+function toggleDownloadRun() {
+  return (async () => {
+    try {
+      const response = await fetch('/status', { cache: 'no-store' });
+      const state = await response.json();
+      const running = !!state.running;
+      const mode = String(state.mode || 'idle');
 
-  if (downloadBtn) {
-    downloadBtn.addEventListener('click', async () => {
-      try {
-        const response = await fetch('/status', { cache: 'no-store' });
-        const state = await response.json();
-        const running = !!state.running;
-        const mode = String(state.mode || 'idle');
-
-        if (running && mode === 'download') {
-          submitControlAction('/stop_download');
-          return;
-        }
-        submitControlAction('/start');
-      } catch {
-        submitControlAction('/start');
+      if (running && mode === 'download') {
+        submitControlAction('/stop_download');
+        return;
       }
-    });
-  }
+      submitControlAction('/start');
+    } catch {
+      submitControlAction('/start');
+    }
+  })();
+}
 
-  // The v2 upload worker runs continuously, so #upload-toggle-btn is rendered
-  // disabled with an explanatory hint and has no click handler.
+function bindPrimaryActions() {
+  byId('download-toggle-btn')?.addEventListener('click', toggleDownloadRun);
+  byId('form-download-btn')?.addEventListener('click', toggleDownloadRun);
+  // #upload-toggle-btn stays disabled: the v2 upload worker runs continuously.
 }
 
 function bindFormSubmitRouting() {
@@ -398,90 +692,219 @@ function bindFormSubmitRouting() {
   });
 }
 
-// ─── Preview Pagination ─────────────────────────────────────────────
-const PREVIEW_PAGE_SIZE = 300;
-let previewCurrentPage = 1;
-
-function getPreviewTotalPages() {
-  const tbody = document.getElementById('preview-table-body');
-  if (!tbody) return 1;
-  const rows = tbody.querySelectorAll('tr[data-index]');
-  return Math.max(1, Math.ceil(rows.length / PREVIEW_PAGE_SIZE));
-}
+/* ─── preview: table + remote catalog in one card ───────────────────── */
+let previewPage = 1;
+let previewPageSize = 10;
+let previewFilter = 'all';
+let previewView = 'channel';
+let previewSearch = '';
+const previewSelected = new Set();
 
 function getPreviewRows() {
-  const tbody = document.getElementById('preview-table-body');
+  const tbody = byId('preview-table-body');
   if (!tbody) return [];
   return Array.from(tbody.querySelectorAll('tr[data-index]'));
 }
 
-function renderPreviewPage() {
-  const rows = getPreviewRows();
-  const totalPages = getPreviewTotalPages();
-  if (totalPages <= 1) {
-    document.getElementById('preview-pagination-top').style.display = 'none';
-    document.getElementById('preview-pagination-bottom').style.display = 'none';
-    rows.forEach(r => r.style.display = '');
-    return;
+function rowMatchesPreview(row) {
+  const downloaded = row.getAttribute('data-downloaded') === '1';
+  if (previewFilter === 'new' && downloaded) return false;
+  if (previewFilter === 'done' && !downloaded) return false;
+  if (previewSearch) {
+    const cells = row.querySelectorAll('td');
+    const title = (cells[4]?.textContent || '').toLowerCase();
+    if (!title.includes(previewSearch)) return false;
   }
+  return true;
+}
 
-  document.getElementById('preview-pagination-top').style.display = '';
-  document.getElementById('preview-pagination-bottom').style.display = '';
-
-  const start = (previewCurrentPage - 1) * PREVIEW_PAGE_SIZE;
-  const end = start + PREVIEW_PAGE_SIZE;
-
-  rows.forEach((row, i) => {
-    row.style.display = (i >= start && i < end) ? '' : 'none';
-  });
-
-  const pageInfo = `Страница ${previewCurrentPage} из ${totalPages}`;
-  ['preview-page-info-top', 'preview-page-info-bottom'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = pageInfo;
-  });
-  const totalEl = document.getElementById('preview-total-top');
-  if (totalEl) totalEl.textContent = `Всего: ${rows.length}`;
-
-  ['preview-prev-page-top', 'preview-prev-page-bottom'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.disabled = previewCurrentPage <= 1;
-  });
-  ['preview-next-page-top', 'preview-next-page-bottom'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.disabled = previewCurrentPage >= totalPages;
+function bindPreviewRowSelection(rows) {
+  rows.forEach((row) => {
+    if (row.dataset.bound === '1') return;
+    row.dataset.bound = '1';
+    row.addEventListener('click', () => {
+      const index = row.getAttribute('data-index') || '';
+      if (previewSelected.has(index)) {
+        previewSelected.delete(index);
+        row.classList.remove('sel');
+      } else {
+        previewSelected.add(index);
+        row.classList.add('sel');
+      }
+      updatePreviewSelection();
+    });
   });
 }
 
+function updatePreviewSelection() {
+  const count = byId('preview-selected-count');
+  if (count) count.textContent = `выбрано ${previewSelected.size}`;
+  const bulk = byId('preview-bulk-btn');
+  if (bulk) bulk.disabled = previewSelected.size === 0;
+}
+
+function renderPreviewPage() {
+  const rows = getPreviewRows();
+  const visible = rows.filter(rowMatchesPreview);
+  const totalPages = Math.max(1, Math.ceil(visible.length / previewPageSize));
+  if (previewPage > totalPages) previewPage = totalPages;
+
+  const start = (previewPage - 1) * previewPageSize;
+  const end = start + previewPageSize;
+  const inPage = new Set(visible.slice(start, end));
+
+  rows.forEach((row) => {
+    row.style.display = inPage.has(row) ? '' : 'none';
+  });
+
+  const info = byId('preview-page-info-bottom');
+  if (info) info.textContent = `Стр. ${previewPage} из ${totalPages}`;
+  const total = byId('preview-total-top');
+  if (total) total.textContent = rows.length ? `${visible.length} из ${rows.length} сообщений` : '';
+
+  const prev = byId('preview-prev-page-bottom');
+  if (prev) prev.disabled = previewPage <= 1;
+  const next = byId('preview-next-page-bottom');
+  if (next) next.disabled = previewPage >= totalPages;
+}
+
+function refreshPreviewRows() {
+  const rows = getPreviewRows();
+  const existing = new Set(rows.map((row) => row.getAttribute('data-index') || ''));
+  [...previewSelected].forEach((index) => {
+    if (!existing.has(index)) previewSelected.delete(index);
+  });
+  rows.forEach((row) => row.classList.toggle('sel', previewSelected.has(row.getAttribute('data-index') || '')));
+  bindPreviewRowSelection(rows);
+  renderPreviewPage();
+  updatePreviewSelection();
+}
+
+function refreshPreviewAfterAction() {
+  previewPage = 1;
+  previewSelected.clear();
+  refreshPreviewRows();
+  updateRemoteMeta();
+}
+
+function refreshRemoteFootCount() {
+  const body = byId('remote-preview-table-body');
+  const foot = byId('remote-preview-foot-count');
+  if (!body || !foot) return;
+  const rows = Array.from(body.querySelectorAll('tr')).filter((row) => !row.querySelector('td[colspan]'));
+  foot.textContent = rows.length ? `${rows.length} записей` : 'нет данных';
+}
+
+function updateRemoteMeta() {
+  refreshRemoteFootCount();
+}
+
+function setPreviewView(view) {
+  previewView = view === 'remote' ? 'remote' : 'channel';
+  const channel = previewView === 'channel';
+  document.querySelectorAll('#preview-switch button').forEach((button) => {
+    button.classList.toggle('on', button.dataset.previewView === previewView);
+  });
+  byId('toolbar-channel')?.classList.toggle('hidden', !channel);
+  byId('toolbar-remote')?.classList.toggle('hidden', channel);
+  byId('scroll-channel')?.classList.toggle('hidden', !channel);
+  byId('scroll-remote')?.classList.toggle('hidden', channel);
+  byId('preview-foot-channel')?.classList.toggle('hidden', !channel);
+  byId('preview-foot-remote')?.classList.toggle('hidden', channel);
+  const label = byId('preview-refresh-label');
+  if (label) label.textContent = channel ? 'Обновить' : 'Обновить каталог';
+  if (!channel) refreshRemoteFootCount();
+}
+
+function bindPreviewControls() {
+  const pageSize = byId('preview-page-size');
+  if (pageSize) {
+    previewPageSize = Number(pageSize.value) || 10;
+    pageSize.addEventListener('change', () => {
+      previewPageSize = Number(pageSize.value) || 10;
+      previewPage = 1;
+      renderPreviewPage();
+    });
+  }
+
+  const search = byId('preview-search');
+  if (search) {
+    search.addEventListener('input', () => {
+      previewSearch = search.value.trim().toLowerCase();
+      previewPage = 1;
+      renderPreviewPage();
+    });
+  }
+
+  document.querySelectorAll('#preview-filters button').forEach((button) => {
+    button.addEventListener('click', () => {
+      previewFilter = button.dataset.previewFilter || 'all';
+      document.querySelectorAll('#preview-filters button').forEach((other) => {
+        other.classList.toggle('on', other === button);
+      });
+      previewPage = 1;
+      renderPreviewPage();
+    });
+  });
+
+  document.querySelectorAll('#preview-switch button').forEach((button) => {
+    button.addEventListener('click', () => setPreviewView(button.dataset.previewView));
+  });
+
+  byId('preview-refresh-btn')?.addEventListener('click', () => {
+    if (previewView === 'remote') runFormAction('/preview_ftps');
+    else runFormAction('/preview');
+  });
+
+  byId('preview-bulk-btn')?.addEventListener('click', () => {
+    const indices = [...previewSelected].map(Number).filter((value) => Number.isFinite(value));
+    if (!indices.length) return;
+    const from = Math.min(...indices);
+    const to = Math.max(...indices);
+    const fromInput = byId('from_index');
+    const toInput = byId('to_index');
+    if (fromInput) fromInput.value = String(from);
+    if (toInput) toInput.value = String(to);
+    showToast(`Скачивание выбранных: с ${from} по ${to}`);
+    submitControlAction('/start');
+  });
+
+  updateRemoteMeta();
+  setPreviewView('channel');
+}
+
 function previewPrevPage() {
-  if (previewCurrentPage > 1) {
-    previewCurrentPage--;
+  if (previewPage > 1) {
+    previewPage -= 1;
     renderPreviewPage();
   }
 }
 
 function previewNextPage() {
-  if (previewCurrentPage < getPreviewTotalPages()) {
-    previewCurrentPage++;
+  const rows = getPreviewRows().filter(rowMatchesPreview);
+  const totalPages = Math.max(1, Math.ceil(rows.length / previewPageSize));
+  if (previewPage < totalPages) {
+    previewPage += 1;
     renderPreviewPage();
   }
 }
 
-// Make pagination functions globally accessible for onclick handlers
 window.previewPrevPage = previewPrevPage;
 window.previewNextPage = previewNextPage;
 
+/* ─── init ──────────────────────────────────────────────────────────── */
 function init() {
-  const themeToggle = byId('theme-toggle');
-  if (themeToggle) {
-    themeToggle.addEventListener('click', () => {
-      const current = localStorage.getItem('theme') || 'dark';
-      const next = current === 'dark' ? 'light' : 'dark';
-      localStorage.setItem('theme', next);
-      applyTheme(next);
-    });
+  const app = byId('app');
+  if (app && window.matchMedia('(max-width: 1240px)').matches) {
+    app.classList.remove('ch-open');
   }
 
+  byId('theme-toggle')?.addEventListener('click', () => {
+    const current = localStorage.getItem('theme') || 'dark';
+    const next = current === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('theme', next);
+    applyTheme(next);
+  });
   applyTheme(localStorage.getItem('theme') || 'dark');
   updateRunButtons({ running: false, mode: 'idle' });
 
@@ -489,8 +912,17 @@ function init() {
     button.addEventListener('click', () => activateTab(button.getAttribute('data-tab-target')));
   });
   activateTab('tab-control');
+  const hashTab = (location.hash || '').replace('#', '');
+  if (hashTab && byId(hashTab)) activateTab(hashTab);
 
-  bindRevealToggle('show-telegram-settings', '.tg-secret');
+  byId('log-drawer-toggle')?.addEventListener('click', () => {
+    const toggle = byId('debug-toggle');
+    if (toggle) {
+      toggle.checked = !toggle.checked;
+      toggle.dispatchEvent(new Event('change'));
+    }
+  });
+
   bindRevealToggle('show-sftp-settings', '.sftp-secret');
   bindRevealToggle('show-ftps-settings', '.ftps-secret');
 
@@ -516,15 +948,29 @@ function init() {
     if (event.target.checked && useSftp) useSftp.checked = false;
   });
 
-  byId('channel-menu-toggle')?.addEventListener('click', async () => {
-    const box = byId('channel-menu-box');
-    if (!box) return;
-    box.classList.toggle('hidden');
-    if (!box.classList.contains('hidden')) await loadChannelMenu(false);
+  byId('channel-menu-toggle')?.addEventListener('click', () => {
+    if (!app) return;
+    if (window.matchMedia('(max-width: 1240px)').matches) {
+      app.classList.toggle('ch-open');
+    } else {
+      app.classList.toggle('ch-collapsed');
+      byId('channel-menu-toggle')?.classList.toggle('on', !app.classList.contains('ch-collapsed'));
+    }
   });
 
   byId('channel-menu-refresh')?.addEventListener('click', async () => {
     await loadChannelMenu(true);
+    showToast('Статусы каналов обновлены');
+  });
+
+  byId('channel-add-btn')?.addEventListener('click', () => {
+    activateTab('tab-control');
+    const input = byId('channel_id');
+    if (input) {
+      input.focus();
+      input.select();
+    }
+    showToast('Укажите @channel в поле CHANNEL_ID и сохраните настройки');
   });
 
   byId('debug-toggle')?.addEventListener('change', async (event) => {
@@ -543,11 +989,16 @@ function init() {
   byId('download_new')?.addEventListener('change', (event) => {
     applyDownloadNewRange(!!event.target.checked);
   });
-
   applyDownloadNewRange(!!byId('download_new')?.checked);
 
   bindPrimaryActions();
   bindFormSubmitRouting();
+  bindPreviewControls();
+  bindQrActions();
+  refreshPreviewRows();
+
+  loadChannelMenu(false);
+  loadAuthStatus();
 
   setInterval(() => {
     if (byId('debug-toggle')?.checked) refreshDebugLogs();
@@ -555,7 +1006,6 @@ function init() {
 
   applyDebugColumnsVisibility(!!byId('debug-toggle')?.checked);
   connectStatusStream();
-  renderPreviewPage();
   refreshDebugLogs();
 }
 

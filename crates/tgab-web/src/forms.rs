@@ -330,18 +330,28 @@ pub fn form_from_request(
 /// `app_host`, `app_port`, `open_browser`, `log_level`) keep the loader
 /// defaults; the running configuration is not replaced by this value.
 pub fn build_settings(form: &FormView, require_channel: bool) -> Result<Settings, String> {
-    if form.api_id.is_empty() || form.api_hash.is_empty() || form.phone.is_empty() {
-        return Err(ERR_MISSING_CREDENTIALS.to_string());
-    }
+    // QR login no longer asks for a phone number, and API credentials fall back
+    // to the built-in app credentials when the settings form leaves them blank.
+    let (api_id, api_hash) = if form.api_id.trim().is_empty() || form.api_hash.trim().is_empty() {
+        if form.api_id.trim().is_empty() && form.api_hash.trim().is_empty() {
+            match tgab_telegram::credentials::try_resolve(None, None) {
+                Ok((id, hash)) => (id, hash),
+                Err(_) => return Err(ERR_MISSING_CREDENTIALS.to_string()),
+            }
+        } else {
+            return Err(ERR_MISSING_CREDENTIALS.to_string());
+        }
+    } else {
+        let api_id_value = safe_int(&form.api_id, 0);
+        if api_id_value <= 0 {
+            return Err(ERR_INVALID_API_ID.to_string());
+        }
+        let api_id = i32::try_from(api_id_value).map_err(|_| ERR_INVALID_API_ID.to_string())?;
+        (api_id, form.api_hash.clone())
+    };
     if require_channel && form.channel_id.is_empty() {
         return Err(ERR_MISSING_CHANNEL.to_string());
     }
-
-    let api_id_value = safe_int(&form.api_id, 0);
-    if api_id_value <= 0 {
-        return Err(ERR_INVALID_API_ID.to_string());
-    }
-    let api_id = i32::try_from(api_id_value).map_err(|_| ERR_INVALID_API_ID.to_string())?;
 
     let scan_limit_value = safe_int(&form.startup_scan_limit, 200);
     let startup_scan_limit = if scan_limit_value < 0 {
@@ -489,7 +499,7 @@ pub fn build_settings(form: &FormView, require_channel: bool) -> Result<Settings
 
     Ok(Settings {
         api_id: Some(api_id),
-        api_hash: Some(form.api_hash.clone()),
+        api_hash: Some(api_hash),
         channel_id,
         download_dir,
         session_path,

@@ -1,0 +1,710 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>TeleGaParser — Пульт</title>
+<style>
+@font-face { font-family: Manrope; src: url("../assets/manrope-cyrillic.woff2") format("woff2"); font-weight: 200 800; font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: Manrope; src: url("../assets/manrope-latin.woff2") format("woff2"); font-weight: 200 800; font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+
+:root {
+  color-scheme: dark;
+  --bg0: #0d0d11; --bg: #111116; --card: #1a1a21; --raise: #22222a; --raise2: #2c2c36;
+  --line: #2a2a33; --line2: #34343f; --line3: #4a4a57;
+  --fg: #ededf2; --fg2: #9c9cab; --fg3: #7c7c8b; --ink2: #cfcfd8;
+  --acc: #f47a2e; --acc-ink: #ffb98f; --acc-soft: #3a2619; --on-acc: #fff;
+  --ok: #4ccf86; --ok-soft: #1c3326; --warn: #e2a336; --bad: #ff8a80; --bad-soft: #3a1f1f;
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --sans: Manrope, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
+}
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg0: #eef1f6; --bg: #f5f7fb; --card: #ffffff; --raise: #eef1f6; --raise2: #e2e7f0;
+  --line: #dde2ec; --line2: #cdd4e0; --line3: #aab3c4;
+  --fg: #14161f; --fg2: #4d5364; --fg3: #6b7286; --ink2: #2b3140;
+  --acc: #e56a1c; --acc-ink: #b24c0c; --acc-soft: #fbe6d8; --on-acc: #fff;
+  --ok: #1c9a5c; --ok-soft: #dcf3e7; --warn: #b97a12; --bad: #c9403a; --bad-soft: #f9e0df;
+}
+
+*, ::before, ::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 500 14.5px/21px var(--sans); font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+body::before {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+  background:
+    radial-gradient(60% 45% at 88% -8%, color-mix(in srgb, var(--acc) 8%, transparent), transparent 70%),
+    radial-gradient(45% 40% at 6% 108%, color-mix(in srgb, var(--acc) 5%, transparent), transparent 70%);
+}
+a { color: inherit; text-decoration: none; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.hidden { display: none !important; }
+.ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.defs { position: absolute; width: 0; height: 0; }
+.mono { font: 12px/16px var(--mono); color: var(--fg2); }
+
+.app { position: relative; z-index: 1; display: grid; grid-template-columns: 256px minmax(0, 1fr); min-height: 100vh; }
+
+/* ---------- сайдбар ---------- */
+.side {
+  background: var(--bg0); border-right: 1px solid var(--line); padding: 16px 12px;
+  display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; overflow-y: auto;
+}
+.brand { display: flex; align-items: center; gap: 8px; font-size: 16px; line-height: 20px; padding: 0 12px; height: 28px; }
+.ring { width: 18px; height: 18px; flex: none; }
+.ring circle { fill: none; stroke-width: 5; }
+.ring .track { stroke: var(--fg); }
+.ring .arc { stroke: var(--acc); stroke-linecap: round; stroke-dasharray: 44 82; animation: spin 2.4s linear infinite; transform-origin: center; transform-box: fill-box; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.ver { margin-left: auto; font: 12px/16px var(--mono); color: var(--fg3); }
+.side-status { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; margin: 8px 0 12px; color: var(--fg2); font-size: 13px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); flex: none; }
+.dot.off { background: var(--fg3); box-shadow: none; }
+.dot.warn { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent); }
+.side-h { display: flex; align-items: center; gap: 8px; color: var(--fg3); font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; margin: 20px 12px 6px; font-weight: 600; }
+.nav { display: grid; gap: 2px; }
+.nav a, .navbtn {
+  display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px;
+  color: var(--fg2); background: none; border: 0; width: 100%; text-align: left; cursor: pointer;
+  transition: background-color .14s var(--ease), color .14s var(--ease);
+}
+.nav a:hover, .navbtn:hover { background: var(--card); color: var(--fg); }
+.nav a.on { background: var(--acc-soft); color: var(--acc-ink); font-weight: 650; }
+.nav a .ic, .navbtn .ic { width: 16px; height: 16px; }
+.nav a .tail { margin-left: auto; font-size: 12px; color: var(--fg3); font-weight: 500; }
+.nav a.on .tail { color: var(--acc-ink); }
+.side-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 4px; }
+.side-foot .navbtn { height: 34px; font-size: 13.5px; }
+.danger { color: var(--bad) !important; }
+.danger:hover { background: var(--bad-soft) !important; }
+
+/* ---------- основная область ---------- */
+.main { padding: 26px 32px 48px; min-width: 0; max-width: 1520px; }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+h1 { font-size: 28px; line-height: 34px; font-weight: 750; letter-spacing: -.015em; margin: 0; }
+.page-sub { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--fg2); font-size: 13.5px; }
+.page-sub .sep { color: var(--fg3); }
+.head-actions { display: flex; align-items: center; gap: 8px; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 0 14px;
+  border-radius: 11px; border: 1px solid var(--line2); background: var(--card); color: var(--fg);
+  font-weight: 600; font-size: 13.5px; white-space: nowrap; cursor: pointer;
+  transition: border-color .15s, background-color .15s, color .15s, transform .15s;
+}
+.btn:hover { border-color: var(--acc); }
+.btn:active { transform: scale(.97); }
+.btn.primary { background: var(--acc); border-color: var(--acc); color: var(--on-acc); font-weight: 700; box-shadow: 0 6px 18px -8px color-mix(in srgb, var(--acc) 80%, transparent); }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--ink2); }
+.btn.ghost:hover { background: var(--raise); border-color: transparent; color: var(--fg); }
+.btn.sm { min-height: 32px; padding: 0 11px; border-radius: 9px; font-size: 13px; }
+.btn:disabled { opacity: .5; cursor: default; }
+.ib { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; border: 1px solid var(--line2); background: transparent; color: var(--ink2); cursor: pointer; padding: 0; transition: background-color .15s, border-color .15s, color .15s; }
+.ib:hover { background: var(--raise); border-color: var(--acc); color: var(--fg); }
+.ib.on { color: var(--acc-ink); background: var(--acc-soft); border-color: transparent; }
+
+/* ---------- плитки KPI ---------- */
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.kpi { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 16px 16px 0; overflow: hidden; position: relative; min-height: 132px; display: flex; flex-direction: column; transition: border-color .2s; }
+.kpi:hover { border-color: var(--line2); }
+.kpi .k { display: flex; align-items: center; gap: 6px; color: var(--fg2); font-size: 12.5px; }
+.kpi .n { font-size: 26px; line-height: 32px; font-weight: 700; margin-top: 6px; letter-spacing: -.01em; }
+.kpi .n small { font-size: 12.5px; font-weight: 500; color: var(--fg2); margin-left: 4px; }
+.kpi .bar { height: 4px; border-radius: 2px; background: var(--raise2); margin: 10px 0 4px; overflow: hidden; }
+.kpi .bar i { display: block; height: 100%; border-radius: 2px; background: var(--acc); }
+.kpi .bar.ok i { background: var(--ok); }
+.kpi .bar.bad i { background: var(--bad); }
+.kpi .meta { color: var(--fg3); font-size: 12px; }
+.kpi svg.spark { display: block; width: calc(100% + 32px); height: 30px; margin: 2px -16px 0; }
+.help { display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--line3); color: var(--fg3); font-size: 10px; line-height: 1; cursor: help; flex: none; }
+
+/* ---------- сетка контента ---------- */
+.grid-main { display: grid; grid-template-columns: minmax(0, 1fr) 344px; gap: 16px; align-items: start; }
+.col { display: grid; gap: 16px; min-width: 0; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 20px; min-width: 0; transition: border-color .2s; }
+.card:hover { border-color: var(--line2); }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+h2 { margin: 0; font-size: 17px; line-height: 24px; font-weight: 700; letter-spacing: -.01em; }
+.card-sub { color: var(--fg3); font-size: 12.5px; margin-top: 2px; }
+
+/* сегмент-переключатель */
+.seg { display: inline-flex; background: var(--raise); border-radius: 12px; padding: 3px; gap: 2px; flex-wrap: wrap; }
+.seg button { height: 32px; padding: 0 13px; border-radius: 9px; border: 0; background: transparent; font-weight: 600; font-size: 13px; color: var(--fg2); cursor: pointer; transition: background-color .15s, color .15s; }
+.seg button:hover { color: var(--fg); }
+.seg button.on { background: var(--raise2); color: var(--fg); font-weight: 700; box-shadow: 0 1px 2px rgb(0 0 0 / .16); }
+[data-theme="light"] .seg button.on { background: #fff; }
+
+/* поля */
+.panel { display: none; }
+.panel.on { display: block; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.grid2 .wide { grid-column: 1 / -1; }
+.field label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--fg2); margin-bottom: 6px; font-weight: 600; }
+.field .inline-link { font-size: 12px; color: var(--acc-ink); margin-left: auto; }
+.field .inline-link:hover { text-decoration: underline; }
+input[type="text"], input[type="password"], input[type="number"], select, textarea {
+  width: 100%; height: 40px; background: var(--bg0); border: 1px solid var(--line2); border-radius: 10px;
+  padding: 0 12px; outline: none; font-weight: 500; transition: border-color .15s, box-shadow .15s;
+}
+select { appearance: none; background-color: var(--raise); padding-right: 34px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239898a5' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 10px center; background-size: 16px; }
+input:focus, select:focus, textarea:focus { border-color: var(--acc); box-shadow: 0 0 0 3px var(--acc-soft); }
+.row-range { display: grid; grid-template-columns: minmax(0, 1fr) 110px 110px; gap: 14px; }
+.checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 18px; margin: 16px 0 4px; }
+.sw { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; font-weight: 600; font-size: 13.5px; }
+.sw input { position: absolute; opacity: 0; pointer-events: none; }
+.sw .tr { width: 38px; height: 22px; border-radius: 11px; background: var(--raise2); position: relative; flex: none; transition: background-color .2s; }
+.sw .tr::after { content: ""; position: absolute; width: 16px; height: 16px; top: 3px; left: 3px; border-radius: 50%; background: color-mix(in srgb, var(--fg) 75%, var(--card)); transition: transform .25s cubic-bezier(.34,1.4,.64,1), background-color .2s; }
+.sw input:checked + .tr { background: var(--acc); }
+.sw input:checked + .tr::after { transform: translateX(16px); background: #fff; }
+.sw input:focus-visible + .tr { outline: 2px solid var(--acc); outline-offset: 2px; }
+.sw small { color: var(--fg3); font-weight: 500; font-size: 12px; margin-left: auto; }
+.actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.actions .spacer { flex: 1; }
+.hint { margin-top: 12px; border-radius: 12px; padding: 10px 12px; font-size: 13px; background: var(--acc-soft); color: var(--acc-ink); display: none; }
+.hint.show { display: block; }
+.hint.ok { background: var(--ok-soft); color: var(--ok); }
+
+/* таблицы */
+.table-wrap { overflow-x: auto; margin: 0 -4px; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--fg3); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 9px 10px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); vertical-align: middle; }
+tbody tr { transition: background-color .12s; }
+tbody tr:hover { background: color-mix(in srgb, var(--raise) 60%, transparent); }
+tbody tr:last-child td { border-bottom: 0; }
+td.num { color: var(--fg3); width: 44px; }
+td.title { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td .date { color: var(--fg3); font-size: 12.5px; white-space: nowrap; }
+.ok-mark { color: var(--ok); font-weight: 700; }
+.empty-mark { color: var(--fg3); }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px; background: var(--raise); color: var(--fg2); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.chip.ok { background: var(--ok-soft); color: var(--ok); }
+.chip.acc { background: var(--acc-soft); color: var(--acc-ink); }
+.chip.bad { background: var(--bad-soft); color: var(--bad); }
+.pagination { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--fg2); font-size: 13px; }
+.pagination .spacer { flex: 1; }
+.pagination .total { color: var(--fg3); font-size: 12.5px; }
+
+/* правая колонка */
+.stat { display: grid; gap: 0; }
+.stat-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 38px; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); font-size: 13.5px; }
+.stat-row:last-child { border-bottom: 0; }
+.stat-row .k { color: var(--fg2); display: flex; align-items: center; gap: 6px; }
+.stat-row .v { text-align: right; font-weight: 600; }
+.stat-row .v.ok { color: var(--ok); }
+.stat-row .v.acc { color: var(--acc-ink); }
+.stat-row .v.mute { color: var(--fg3); font-weight: 500; }
+.task { padding: 12px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+.task:first-child { padding-top: 2px; }
+.task:last-child { border-bottom: 0; padding-bottom: 0; }
+.task-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 7px; }
+.task-name { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-pct { font-size: 12.5px; color: var(--fg2); font-variant-numeric: tabular-nums; flex: none; }
+.task .bar { height: 5px; border-radius: 3px; background: var(--raise2); overflow: hidden; }
+.task .bar i { display: block; height: 100%; border-radius: 3px; background: var(--acc); }
+.task .bar.ok i { background: var(--ok); }
+.task-meta { margin-top: 6px; color: var(--fg3); font-size: 12px; display: flex; justify-content: space-between; gap: 8px; }
+.log { font: 11.5px/18px var(--mono); color: var(--fg2); display: grid; gap: 3px; }
+.log div { display: flex; gap: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log time { color: var(--fg3); flex: none; }
+.log .ok { color: var(--ok); }
+.log .acc { color: var(--acc-ink); }
+.log .bad { color: var(--bad); }
+.link-more { display: inline-flex; align-items: center; gap: 5px; margin-top: 12px; font-size: 13px; color: var(--acc-ink); font-weight: 600; cursor: pointer; background: none; border: 0; padding: 0; }
+.link-more:hover { text-decoration: underline; }
+
+.toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 16px); opacity: 0; pointer-events: none;
+  background: var(--card); border: 1px solid var(--line2); border-radius: 12px; padding: 10px 16px;
+  font-size: 13.5px; font-weight: 600; box-shadow: 0 18px 48px -12px rgb(0 0 0 / .6);
+  transition: opacity .2s, transform .25s var(--ease); z-index: 20; display: flex; align-items: center; gap: 8px;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast .dot { box-shadow: none; }
+
+@media (max-width: 1240px) {
+  .grid-main { grid-template-columns: minmax(0, 1fr); }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .app { grid-template-columns: 1fr; }
+  .side { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  .side .nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .side-h { margin-top: 12px; }
+  .side-foot { margin-top: 8px; grid-template-columns: 1fr 1fr; }
+  .main { padding: 18px 16px 40px; }
+  .kpis { grid-template-columns: 1fr 1fr; }
+  .grid2, .row-range, .checks { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<svg class="defs" aria-hidden="true">
+  <linearGradient id="spark-grad" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#f47a2e" stop-opacity=".30"/><stop offset="1" stop-color="#f47a2e" stop-opacity="0"/>
+  </linearGradient>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6l-8-3z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-5-6-5M12 19h8"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4l14 8-14 8V4z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3m0 0 4 4m-4-4L8 7M4 19h16"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+  <symbol id="i-terminal2" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/></symbol>
+</svg>
+
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <svg class="ring" viewBox="0 0 32 32" aria-hidden="true"><circle class="track" cx="16" cy="16" r="11"/><circle class="arc" cx="16" cy="16" r="11"/></svg>
+      TeleGaParser <span class="ver">v2.0.0</span>
+    </div>
+    <div class="side-status"><span class="dot"></span> SSE · сервер запущен</div>
+
+    <div class="side-h">Пульт</div>
+    <nav class="nav">
+      <a href="#" class="on" data-nav="top"><svg class="ic"><use href="#i-grid"/></svg> Пульт <span class="tail">live</span></a>
+      <a href="#preview"><svg class="ic"><use href="#i-list"/></svg> Предпросмотр <span class="tail">42</span></a>
+      <a href="#" data-toast="История каналов: 6 записей"><svg class="ic"><use href="#i-clock"/></svg> История каналов</a>
+    </nav>
+
+    <div class="side-h">Подключения</div>
+    <nav class="nav">
+      <a href="#" data-tab="tab-telegram"><svg class="ic"><use href="#i-send"/></svg> Telegram <span class="tail">✓</span></a>
+      <a href="#" data-tab="tab-sftp"><svg class="ic"><use href="#i-server"/></svg> SFTP <span class="tail">✓</span></a>
+      <a href="#" data-tab="tab-ftps"><svg class="ic"><use href="#i-shield"/></svg> FTPS <span class="tail">—</span></a>
+    </nav>
+
+    <div class="side-h">Состояние</div>
+    <nav class="nav">
+      <a href="#status"><svg class="ic"><use href="#i-activity"/></svg> Статус</a>
+      <a href="#log"><svg class="ic"><use href="#i-terminal"/></svg> Логи</a>
+    </nav>
+
+    <div class="side-foot">
+      <button class="navbtn" id="theme-btn"><svg class="ic"><use href="#i-sun"/></svg> Светлая тема</button>
+      <button class="navbtn danger" data-toast="Сервер остановлен (демо)"><svg class="ic"><use href="#i-power"/></svg> Стоп сервер</button>
+    </div>
+  </aside>
+
+  <main class="main" id="top">
+    <div class="page-head">
+      <div>
+        <h1>Пульт</h1>
+        <div class="page-sub">
+          <span class="dot"></span>
+          <span>@knigi_zvuk</span><span class="sep">·</span>
+          <span id="run-label">запущен 2 ч 14 мин</span><span class="sep">·</span>
+          <span>обновлено 14:32:08</span>
+        </div>
+      </div>
+      <div class="head-actions">
+        <button class="btn" data-toast="Дебаг-панель включена"><svg class="ic"><use href="#i-terminal2"/></svg> Дебаг</button>
+        <button class="btn primary" id="start-btn"><svg class="ic"><use href="#i-play"/></svg> Начать скачивание</button>
+      </div>
+    </div>
+
+    <section class="kpis" aria-label="Сводка">
+      <div class="kpi">
+        <div class="k">Скачано <span class="help" title="Успешно скачанные файлы за текущую сессию">?</span></div>
+        <div class="n">128 <small>файлов</small></div>
+        <div class="bar"><i style="width:82%"></i></div>
+        <div class="meta">2.84 ГБ · осталось 28</div>
+        <svg class="spark" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"><path d="M0 26 L10 24 L20 25 L30 20 L40 22 L50 16 L60 18 L70 12 L80 14 L90 9 L100 11 L110 6 L120 7 L120 30 L0 30Z" fill="url(#spark-grad)"/><path d="M0 26 L10 24 L20 25 L30 20 L40 22 L50 16 L60 18 L70 12 L80 14 L90 9 L100 11 L110 6 L120 7" fill="none" stroke="#f47a2e" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+      </div>
+      <div class="kpi">
+        <div class="k">Ошибок <span class="help" title="Файлы, которые не удалось скачать">?</span></div>
+        <div class="n">2 <small>из 130</small></div>
+        <div class="bar bad"><i style="width:6%"></i></div>
+        <div class="meta">ошибка целостности · 1</div>
+        <svg class="spark" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"><path d="M0 28 L10 28 L20 28 L30 26 L40 27 L50 28 L60 27 L70 28 L80 26 L90 28 L100 28 L110 27 L120 28 L120 30 L0 30Z" fill="url(#spark-grad)"/><path d="M0 28 L10 28 L20 28 L30 26 L40 27 L50 28 L60 27 L70 28 L80 26 L90 28 L100 28 L110 27 L120 28" fill="none" stroke="#f47a2e" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+      </div>
+      <div class="kpi">
+        <div class="k">Пропущено <span class="help" title="Уже были на сервере или в кэше">?</span></div>
+        <div class="n">7 <small>файлов</small></div>
+        <div class="bar"><i style="width:34%"></i></div>
+        <div class="meta">SHA-256 совпал</div>
+        <svg class="spark" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"><path d="M0 22 L12 20 L24 23 L36 19 L48 21 L60 17 L72 19 L84 16 L96 18 L108 15 L120 17 L120 30 L0 30Z" fill="url(#spark-grad)"/><path d="M0 22 L12 20 L24 23 L36 19 L48 21 L60 17 L72 19 L84 16 L96 18 L108 15 L120 17" fill="none" stroke="#f47a2e" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+      </div>
+      <div class="kpi">
+        <div class="k">Выгрузка <span class="help" title="Загрузка на SFTP/FTPS">?</span></div>
+        <div class="n">126 <small>из 128</small></div>
+        <div class="bar ok"><i style="width:98%"></i></div>
+        <div class="meta">SFTP · /uploads/knigi</div>
+        <svg class="spark" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"><path d="M0 25 L12 25 L24 23 L36 24 L48 18 L60 20 L72 14 L84 16 L96 10 L108 12 L120 8 L120 30 L0 30Z" fill="url(#spark-grad)"/><path d="M0 25 L12 25 L24 23 L36 24 L48 18 L60 20 L72 14 L84 16 L96 10 L108 12 L120 8" fill="none" stroke="#f47a2e" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+      </div>
+    </section>
+
+    <div class="grid-main">
+      <div class="col">
+        <section class="card" id="control">
+          <div class="card-head">
+            <div>
+              <h2>Управление</h2>
+              <div class="card-sub">Канал, параллельность и параметры выгрузки</div>
+            </div>
+            <div class="seg" role="tablist" aria-label="Разделы настроек">
+              <button class="on" data-seg="tab-control" role="tab">Пульт</button>
+              <button data-seg="tab-telegram" role="tab">Telegram</button>
+              <button data-seg="tab-sftp" role="tab">SFTP</button>
+              <button data-seg="tab-ftps" role="tab">FTPS</button>
+            </div>
+          </div>
+
+          <div class="panel on" id="tab-control">
+            <div class="row-range">
+              <div class="field">
+                <label>CHANNEL_ID <span class="help" title="@username канала или id вида -100…">?</span></label>
+                <input type="text" value="@knigi_zvuk" placeholder="@channel or -100...">
+              </div>
+              <div class="field">
+                <label>С индекса <span class="help" title="Начальный номер из предпросмотра">?</span></label>
+                <input type="text" value="1" placeholder="1">
+              </div>
+              <div class="field">
+                <label>По индексу <span class="help" title="Конечный номер из предпросмотра">?</span></label>
+                <input type="text" value="50" placeholder="50">
+              </div>
+            </div>
+
+            <div class="grid2" style="margin-top:14px">
+              <div class="field">
+                <label>STARTUP_SCAN_LIMIT <span class="help" title="Сколько последних сообщений проверять при старте">?</span></label>
+                <input type="text" value="100">
+              </div>
+              <div class="field">
+                <label>Потоков загрузки <span class="help" title="Сколько аудиофайлов качать одновременно">?</span></label>
+                <input type="text" value="3" placeholder="3">
+              </div>
+            </div>
+
+            <div class="checks">
+              <label class="sw"><input type="checkbox" checked><span class="tr"></span> Запомнить меня</label>
+              <label class="sw"><input type="checkbox" checked><span class="tr"></span> Загружать на SFTP</label>
+              <label class="sw"><input type="checkbox"><span class="tr"></span> Загружать на FTPS</label>
+              <label class="sw"><input type="checkbox" checked><span class="tr"></span> Проверять новые главы</label>
+              <label class="sw"><input type="checkbox" checked><span class="tr"></span> Скачать новые</label>
+            </div>
+
+            <div class="actions">
+              <button class="btn primary" data-toast="Скачивание запущено: 1–50"><svg class="ic"><use href="#i-play"/></svg> Начать скачивание</button>
+              <button class="btn" data-toast="Предпросмотр обновлён: 42 главы"><svg class="ic"><use href="#i-refresh"/></svg> Обновить предпросмотр</button>
+              <button class="btn" data-toast="SFTP: подключение доступно">Проверить SFTP</button>
+              <button class="btn" data-toast="FTPS не используется">Проверить FTPS</button>
+              <button class="btn" data-toast="Manifest прогревается…">Прогрев manifest</button>
+              <button class="btn" data-toast="Получено 18 записей каталога">Предпросмотр FTPS</button>
+            </div>
+            <div class="hint ok show" style="margin-top:14px"><svg class="ic" style="vertical-align:-3px"><use href="#i-check"/></svg> Загрузка файлов выполняется автоматически: upload-воркер запущен постоянно.</div>
+          </div>
+
+          <div class="panel" id="tab-telegram">
+            <div class="grid2">
+              <div class="field">
+                <label>API_ID <a class="inline-link" href="#">Получить ↗</a></label>
+                <input type="password" value="2040****">
+              </div>
+              <div class="field">
+                <label>API_HASH <a class="inline-link" href="#">Получить ↗</a></label>
+                <input type="password" value="8f2c****************">
+              </div>
+              <div class="field">
+                <label>PHONE</label>
+                <input type="password" value="+799****1122">
+              </div>
+              <div class="field">
+                <label>Код из Telegram</label>
+                <input type="text" placeholder="12345">
+              </div>
+              <div class="field">
+                <label>Пароль 2FA</label>
+                <input type="password" placeholder="Пароль 2FA">
+              </div>
+              <div class="field">
+                <label>Тип прокси <span class="help" title="none, mtproxy, socks5 или http">?</span></label>
+                <select><option>Нет</option><option>MTProxy</option><option selected>SOCKS5</option><option>HTTP</option></select>
+              </div>
+              <div class="field">
+                <label>PROXY_HOST</label>
+                <input type="text" value="127.0.0.1">
+              </div>
+              <div class="field">
+                <label>PROXY_PORT</label>
+                <input type="text" value="1080">
+              </div>
+              <div class="field">
+                <label>SESSION_NAME</label>
+                <input type="text" value="telegram_session">
+              </div>
+              <div class="field">
+                <label>Путь сохранения аудио</label>
+                <input type="text" value="%USERPROFILE%\Downloads\tgab">
+              </div>
+            </div>
+            <div class="actions">
+              <button class="btn primary" data-toast="Авторизация: успешно">Авторизоваться</button>
+              <span class="spacer"></span>
+              <span class="chip ok"><svg class="ic" style="width:13px;height:13px"><use href="#i-check"/></svg> Сессия активна</span>
+            </div>
+          </div>
+
+          <div class="panel" id="tab-sftp">
+            <div class="grid2">
+              <div class="field"><label>SFTP_HOST</label><input type="text" value="sftp.example.com"></div>
+              <div class="field"><label>SFTP_PORT</label><input type="text" value="22"></div>
+              <div class="field"><label>SFTP_USERNAME</label><input type="password" value="bookuser"></div>
+              <div class="field"><label>SFTP_PASSWORD</label><input type="password" value="••••••••••"></div>
+              <div class="field wide"><label>SFTP_REMOTE_DIR <span class="help" title="Базовый каталог на сервере">?</span></label><input type="text" value="/uploads/knigi"></div>
+            </div>
+            <div class="checks" style="grid-template-columns:1fr">
+              <label class="sw"><input type="checkbox" checked><span class="tr"></span> Удалять локальный файл после подтверждённой загрузки на SFTP</label>
+            </div>
+          </div>
+
+          <div class="panel" id="tab-ftps">
+            <div class="grid2">
+              <div class="field"><label>FTPS_HOST</label><input type="text" placeholder="ftps.example.com"></div>
+              <div class="field"><label>FTPS_PORT</label><input type="text" placeholder="21"></div>
+              <div class="field"><label>FTPS_USERNAME</label><input type="password" placeholder="username"></div>
+              <div class="field"><label>FTPS_PASSWORD</label><input type="password" placeholder="password"></div>
+              <div class="field"><label>FTPS_REMOTE_DIR</label><input type="text" placeholder="/uploads/books"></div>
+              <div class="field"><label>Кодировка FTPS</label><select><option>Авто</option><option>UTF-8</option><option>CP1251</option></select></div>
+              <div class="field"><label>Безопасный режим FTPS</label><select><option>Явный (explicit)</option><option>Неявный (implicit)</option></select></div>
+              <div class="field"><label>Потоков upload</label><input type="text" placeholder="2"></div>
+            </div>
+            <div class="checks">
+              <label class="sw"><input type="checkbox" checked><span class="tr"></span> Проверять TLS-сертификат</label>
+              <label class="sw"><input type="checkbox" checked><span class="tr"></span> Проверять кэш (SHA-256)</label>
+              <label class="sw"><input type="checkbox" checked><span class="tr"></span> Режим передачи: пассивный</label>
+              <label class="sw"><input type="checkbox"><span class="tr"></span> Удалять локальный файл после загрузки</label>
+            </div>
+          </div>
+        </section>
+
+        <section class="card" id="preview">
+          <div class="card-head">
+            <div>
+              <h2>Предпросмотр аудио</h2>
+              <div class="card-sub">Нумерация используется для выбора диапазона «с / по»</div>
+            </div>
+            <button class="btn sm" data-toast="Предпросмотр обновлён"><svg class="ic" style="width:14px;height:14px"><use href="#i-refresh"/></svg> Обновить</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>#</th><th>message_id</th><th>✓</th><th>⇪</th><th>Название</th><th>Дата</th></tr>
+              </thead>
+              <tbody id="preview-body">
+                <tr><td class="num mono">1</td><td class="mono">10421</td><td><span class="ok-mark">✓</span></td><td><span class="ok-mark">✓</span></td><td class="title">Пикник на обочине — Глава 01. Из леса</td><td><span class="date">28.12.2026 10:14</span></td></tr>
+                <tr><td class="num mono">2</td><td class="mono">10422</td><td><span class="ok-mark">✓</span></td><td><span class="ok-mark">✓</span></td><td class="title">Пикник на обочине — Глава 02. На обочине</td><td><span class="date">28.12.2026 10:22</span></td></tr>
+                <tr><td class="num mono">3</td><td class="mono">10423</td><td><span class="ok-mark">✓</span></td><td><span class="ok-mark">✓</span></td><td class="title">Пикник на обочине — Глава 03. Пятница</td><td><span class="date">28.12.2026 10:31</span></td></tr>
+                <tr><td class="num mono">4</td><td class="mono">10424</td><td><span class="ok-mark">✓</span></td><td><span class="empty-mark">—</span></td><td class="title">Пикник на обочине — Глава 04. Зона</td><td><span class="date">28.12.2026 10:40</span></td></tr>
+                <tr><td class="num mono">5</td><td class="mono">10425</td><td><span class="empty-mark">—</span></td><td><span class="empty-mark">—</span></td><td class="title">Пикник на обочине — Глава 05. Бар «У Рыжего»</td><td><span class="date">29.12.2026 09:05</span></td></tr>
+                <tr><td class="num mono">6</td><td class="mono">10426</td><td><span class="empty-mark">—</span></td><td><span class="empty-mark">—</span></td><td class="title">Пикник на обочине — Глава 06. Золотой шар</td><td><span class="date">29.12.2026 09:14</span></td></tr>
+                <tr><td class="num mono">7</td><td class="mono">10427</td><td><span class="empty-mark">—</span></td><td><span class="empty-mark">—</span></td><td class="title">Пикник на обочине — Глава 07. Счастье для всех</td><td><span class="date">29.12.2026 09:26</span></td></tr>
+                <tr><td class="num mono">8</td><td class="mono">10428</td><td><span class="empty-mark">—</span></td><td><span class="empty-mark">—</span></td><td class="title">Пикник на обочине — Эпилог</td><td><span class="date">29.12.2026 09:38</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="pagination">
+            <button class="ib" data-toast="Предыдущая страница"><svg class="ic" style="transform:rotate(180deg)"><use href="#i-chev"/></svg></button>
+            <span>Стр. 1 из 14</span>
+            <button class="ib" data-toast="Следующая страница"><svg class="ic"><use href="#i-chev"/></svg></button>
+            <span class="spacer"></span>
+            <span class="total">700 сообщений · показаны 8</span>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>Предпросмотр FTPS каталога</h2>
+              <div class="card-sub">/uploads/knigi · 18 записей · 29.12.2026 14:30</div>
+            </div>
+            <button class="btn sm ghost" data-toast="Каталог FTPS обновлён">Обновить</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>scope</th><th>type</th><th>name</th><th>size</th><th>modify</th><th>path</th></tr></thead>
+              <tbody>
+                <tr><td class="mono">root</td><td>dir</td><td>Пикник на обочине</td><td class="mono">—</td><td><span class="date">29.12.2026 13:58</span></td><td class="mono">/uploads/knigi/piknik</td></tr>
+                <tr><td class="mono">root</td><td>file</td><td>Глава 01. Из леса.mp3</td><td class="mono">24.8 МБ</td><td><span class="date">29.12.2026 13:58</span></td><td class="mono">/uploads/knigi/piknik/01.mp3</td></tr>
+                <tr><td class="mono">root</td><td>file</td><td>Глава 02. На обочине.mp3</td><td class="mono">21.4 МБ</td><td><span class="date">29.12.2026 13:59</span></td><td class="mono">/uploads/knigi/piknik/02.mp3</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card" id="log">
+          <div class="card-head">
+            <div>
+              <h2>Журнал</h2>
+              <div class="card-sub">debug.log.txt · SSE без постоянного опроса</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px">
+              <label class="sw" style="min-height:28px;font-size:12.5px"><input type="checkbox" checked><span class="tr" style="width:32px;height:18px"><span style="display:none"></span></span> Автопрокрутка</label>
+            </div>
+          </div>
+          <div class="log">
+            <div><time>14:32:01</time><span class="ok">INFO</span><span>sse: client connected</span></div>
+            <div><time>14:32:04</time><span class="acc">INFO</span><span>download: message_id=10424 «Глава 04. Зона» → 68% (14.2 / 21.0 МБ)</span></div>
+            <div><time>14:32:06</time><span class="ok">INFO</span><span>upload: /uploads/knigi/piknik/03.mp3 verified sha256</span></div>
+            <div><time>14:32:08</time><span>DEBUG</span><span>status: downloaded=128 failed=2 skipped=7 concurrency=1/3</span></div>
+            <div><time>14:32:11</time><span class="bad">WARN</span><span>download: message_id=10398 FloodWait 34s — понижаем параллельность до 1</span></div>
+          </div>
+        </section>
+      </div>
+
+      <div class="col" id="status">
+        <section class="card">
+          <div class="card-head"><h2>Состояние</h2><span class="chip ok"><span class="dot"></span> запущен</span></div>
+          <div class="stat">
+            <div class="stat-row"><span class="k">Авторизация <span class="help" title="Статус сессии Telegram">?</span></span><span class="v ok">успешно</span></div>
+            <div class="stat-row"><span class="k">Прокси <span class="help" title="SOCKS5 / MTProxy / HTTP">?</span></span><span class="v ok">подключение установлено</span></div>
+            <div class="stat-row"><span class="k">SFTP</span><span class="v ok">подключение установлено</span></div>
+            <div class="stat-row"><span class="k">FTPS</span><span class="v mute">не используется</span></div>
+            <div class="stat-row"><span class="k">Параллельность</span><span class="v">1 / 3</span></div>
+            <div class="stat-row"><span class="k">Текущий message_id</span><span class="v mono">10424</span></div>
+            <div class="stat-row"><span class="k">Последний файл</span><span class="v" style="font-weight:500;font-size:12.5px;color:var(--fg2)">Глава 03. Пятница.mp3</span></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head"><h2>Активные задачи</h2><span class="chip">3</span></div>
+          <div class="task">
+            <div class="task-top"><span class="task-name">Глава 04. Зона.mp3</span><span class="task-pct">68%</span></div>
+            <div class="bar"><i style="width:68%"></i></div>
+            <div class="task-meta"><span>14.2 / 21.0 МБ</span><span>3.1 МБ/с · ETA 2 с</span></div>
+          </div>
+          <div class="task">
+            <div class="task-top"><span class="task-name">upload → 03.mp3</span><span class="task-pct">100%</span></div>
+            <div class="bar ok"><i style="width:100%"></i></div>
+            <div class="task-meta"><span>подтверждено SHA-256</span><span>0.8 с</span></div>
+          </div>
+          <div class="task">
+            <div class="task-top"><span class="task-name">Глава 05. Бар «У Рыжего».mp3</span><span class="task-pct">в очереди</span></div>
+            <div class="bar"><i style="width:0%"></i></div>
+            <div class="task-meta"><span>ожидает слот</span><span>—</span></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head"><h2>Выгрузка</h2><span class="chip acc">SFTP</span></div>
+          <div class="stat">
+            <div class="stat-row"><span class="k">Загружено</span><span class="v ok">126</span></div>
+            <div class="stat-row"><span class="k">Пропущено</span><span class="v">2</span></div>
+            <div class="stat-row"><span class="k">Ошибок</span><span class="v" style="color:var(--bad)">0</span></div>
+            <div class="stat-row"><span class="k">Скорость</span><span class="v mono">8.4 МБ/с</span></div>
+          </div>
+          <button class="link-more"><svg class="ic" style="width:13px;height:13px"><use href="#i-info"/></svg> Расширенные детали</button>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="toast" id="toast"><span class="dot"></span><span id="toast-text"></span></div>
+
+<script>
+const toast = document.getElementById('toast');
+const toastText = document.getElementById('toast-text');
+let toastTimer = null;
+function showToast(text) {
+  toastText.textContent = text;
+  toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
+}
+
+document.querySelectorAll('[data-toast]').forEach(el => {
+  el.addEventListener('click', e => {
+    if (el.tagName === 'A') e.preventDefault();
+    showToast(el.dataset.toast);
+  });
+});
+
+// сегмент-табы внутри карточки «Управление»
+const segBtns = document.querySelectorAll('.seg [data-seg]');
+function activateTab(id) {
+  segBtns.forEach(b => b.classList.toggle('on', b.dataset.seg === id));
+  document.querySelectorAll('.panel').forEach(p => p.classList.toggle('on', p.id === id));
+}
+segBtns.forEach(b => b.addEventListener('click', () => activateTab(b.dataset.seg)));
+
+// пункты сайдбара «Подключения» открывают нужный таб и докручивают к карточке
+document.querySelectorAll('[data-tab]').forEach(a => {
+  a.addEventListener('click', e => {
+    e.preventDefault();
+    activateTab(a.dataset.tab);
+    document.getElementById('control').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.querySelectorAll('.side .nav a').forEach(x => x.classList.remove('on'));
+    a.classList.add('on');
+  });
+});
+
+// плавные якоря
+document.querySelectorAll('.side a[href^="#"]').forEach(a => {
+  if (a.dataset.tab) return;
+  a.addEventListener('click', e => {
+    const id = a.getAttribute('href').slice(1);
+    if (id === 'preview' || id === 'status' || id === 'log') {
+      const el = document.getElementById(id);
+      if (el) { e.preventDefault(); el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    } else if (a.dataset.nav === 'top') {
+      e.preventDefault(); window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    document.querySelectorAll('.side .nav a').forEach(x => x.classList.remove('on'));
+    a.classList.add('on');
+  });
+});
+
+// тема
+const themeBtn = document.getElementById('theme-btn');
+themeBtn.addEventListener('click', () => {
+  const root = document.documentElement;
+  const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  root.dataset.theme = next;
+  themeBtn.innerHTML = next === 'dark'
+    ? '<svg class="ic"><use href="#i-sun"/></svg> Светлая тема'
+    : '<svg class="ic"><use href="#i-sun"/></svg> Тёмная тема';
+});
+
+// запуск/остановка
+const startBtn = document.getElementById('start-btn');
+const runLabel = document.getElementById('run-label');
+let running = true;
+startBtn.addEventListener('click', () => {
+  running = !running;
+  startBtn.innerHTML = running
+    ? '<svg class="ic"><use href="#i-play"/></svg> Начать скачивание'
+    : '<svg class="ic"><use href="#i-play"/></svg> Остановить скачивание';
+  runLabel.textContent = running ? 'запущен 2 ч 14 мин' : 'остановлен';
+  document.querySelector('.side-status').innerHTML = running
+    ? '<span class="dot"></span> SSE · сервер запущен'
+    : '<span class="dot off"></span> SSE · сервер остановлен';
+  showToast(running ? 'Скачивание запущено' : 'Скачивание остановлено');
+});
+</script>
+</body>
+</html>

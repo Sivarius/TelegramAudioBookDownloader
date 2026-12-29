@@ -1,25 +1,139 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TeleGaParser UI</title>
+  <meta name="color-scheme" content="dark light">
+  <title>TelegramAudioBookDownloader — пульт</title>
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-  <div class="wrap">
-    <div class="card">
-      <h1>TeleGaParser</h1>
-      <p class="sub">Авторизация Telegram, выбор канала, скачивание и выгрузка аудио.</p>
-      {% include "partials/control_form.html" %}
-      {% include "partials/status_block.html" %}
-    </div>
+<svg class="defs" aria-hidden="true">
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6l-8-3z"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4l14 8-14 8V4z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></symbol>
+  <symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+</svg>
 
-    <div class="card">
-      {% include "partials/preview_block.html" %}
+<div class="app ch-open" id="app">
+  <aside class="rail">
+    <div class="logo" title="TelegramAudioBookDownloader" aria-label="TelegramAudioBookDownloader">
+      <svg class="ring" viewBox="0 0 32 32" aria-hidden="true"><circle class="track" cx="16" cy="16" r="11"/><circle class="arc" cx="16" cy="16" r="11"/></svg>
+    </div>
+    <button class="rail-btn on" id="channel-menu-toggle" type="button" title="Каналы">
+      <svg class="ic"><use href="#i-list"/></svg><span class="tip">Каналы</span>
+    </button>
+    <div class="rail-sep"></div>
+    <button class="rail-btn tab-btn active" type="button" data-tab-target="tab-control" title="Пульт канала">
+      <svg class="ic"><use href="#i-grid"/></svg><span class="tip">Пульт канала</span>
+    </button>
+    <button class="rail-btn tab-btn" type="button" data-tab-target="tab-telegram" title="Telegram · QR-вход">
+      <svg class="ic"><use href="#i-send"/></svg><span class="tip">Telegram · QR-вход</span>
+    </button>
+    <button class="rail-btn tab-btn" type="button" data-tab-target="tab-sftp" title="SFTP">
+      <svg class="ic"><use href="#i-server"/></svg><span class="tip">SFTP</span>
+    </button>
+    <button class="rail-btn tab-btn" type="button" data-tab-target="tab-ftps" title="FTPS">
+      <svg class="ic"><use href="#i-shield"/></svg><span class="tip">FTPS</span>
+    </button>
+    <div class="rail-sep"></div>
+    <button class="rail-btn" id="log-drawer-toggle" type="button" title="Журнал">
+      <svg class="ic"><use href="#i-terminal"/></svg><span class="tip">Журнал</span>
+    </button>
+    <span class="spacer"></span>
+    <button class="rail-btn" id="theme-toggle" type="button" title="Тёмная тема">
+      <svg class="ic"><use href="#i-sun"/></svg><span class="tip">Тёмная тема</span>
+    </button>
+  </aside>
+
+  <aside class="channels" id="channel-menu-box">
+    <div class="ch-head">
+      <h2>Каналы</h2>
+      <span class="pill" id="channel-count" style="height:22px;font-size:11px">0</span>
+      <button class="ib" id="channel-add-btn" type="button" title="Добавить канал">
+        <svg class="ic" style="width:14px;height:14px"><use href="#i-plus"/></svg>
+      </button>
+    </div>
+    <div class="ch-status" id="channel-menu-status">Загрузка списка каналов…</div>
+    <div class="ch-list" id="channel-menu-list"></div>
+    <div class="ch-foot">
+      <button class="btn sm" id="channel-menu-refresh" type="button">
+        <svg class="ic" style="width:13px;height:13px"><use href="#i-refresh"/></svg> Проверить все статусы
+      </button>
+      <div class="ch-note">Сохранённые каналы и их мониторинг</div>
+    </div>
+  </aside>
+
+  <div class="shell" id="top">
+    <header class="topbar">
+      <div class="crumb"><b>Пульт</b><span>/</span><span class="chan" id="channel-crumb">{{ form.channel_id }}</span></div>
+      <span class="pill" id="run-pill">
+        Статус: <span id="run-state" class="{% if status.running %}run{% else %}stop{% endif %}">{% if status.running %}Запущен{% else %}Остановлен{% endif %}</span>
+      </span>
+      <span class="pill acc" id="channel-title-pill">{% if form.channel_id.is_empty() %}Канал не выбран{% else %}Канал: {{ form.channel_id }}{% endif %}</span>
+      <span class="spacer"></span>
+      <label class="topbar-check" title="Показать колонку list_source и логи">
+        <input id="debug-toggle" type="checkbox"> Дебаг
+      </label>
+      <button id="download-toggle-btn" class="btn primary" type="button">
+        <svg class="ic"><use href="#i-play"/></svg> Начать скачивание
+      </button>
+    </header>
+
+    <div class="workspace">
+      {% include "partials/control_form.html" %}
+
+      <div class="right">
+        <section class="kpis" aria-label="Сводка">
+          <div class="kpi">
+            <div class="k">Скачано <span class="help" title="Успешно скачанные файлы">?</span></div>
+            <div class="n"><span id="kpi-downloaded">{{ status.downloaded }}</span> <small>файлов</small></div>
+            <div class="bar"><i id="kpi-download-bar" style="width:{{ status.progress_percent }}%"></i></div>
+            <svg class="spark" viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 29 L12 27 L24 28 L36 23 L48 25 L60 18 L72 20 L84 14 L96 16 L108 10 L120 11 L120 34 L0 34Z" fill="none" stroke="#f47a2e" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+          </div>
+          <div class="kpi">
+            <div class="k">Ошибок</div>
+            <div class="n"><span id="kpi-failed">{{ status.failed }}</span> <small>файлов</small></div>
+            <div class="bar bad"><i id="kpi-failed-bar" style="width:0%"></i></div>
+            <svg class="spark" viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 31 L20 31 L30 29 L40 30 L60 31 L80 29 L90 31 L120 30" fill="none" stroke="#f47a2e" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+          </div>
+          <div class="kpi">
+            <div class="k">Пропущено</div>
+            <div class="n"><span id="kpi-skipped">{{ status.skipped }}</span> <small>файлов</small></div>
+            <div class="bar"><i id="kpi-skipped-bar" style="width:0%"></i></div>
+            <svg class="spark" viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 25 L12 23 L24 26 L36 22 L48 24 L60 20 L72 22 L84 19 L96 21 L108 18 L120 20" fill="none" stroke="#f47a2e" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+          </div>
+          <div class="kpi">
+            <div class="k">Выгрузка <span class="help" title="Загрузка на SFTP/FTPS">?</span></div>
+            <div class="n"><span id="kpi-uploaded">{{ status.sftp_uploaded }}</span> <small>файлов</small></div>
+            <div class="bar ok"><i id="kpi-upload-bar" style="width:{{ status.upload_progress_percent }}%"></i></div>
+            <svg class="spark" viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 29 L12 29 L24 27 L36 28 L48 22 L60 24 L72 18 L84 20 L96 14 L108 16 L120 12" fill="none" stroke="#f47a2e" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+          </div>
+        </section>
+
+        {% include "partials/preview_block.html" %}
+        {% include "partials/status_block.html" %}
+      </div>
     </div>
   </div>
+</div>
 
-  <script type="module" src="/static/js/main.js?v=5"></script>
+<div class="toast" id="toast"><span class="dot"></span><span id="toast-text"></span></div>
+
+<script type="module" src="/static/js/main.js?v=6"></script>
 </body>
 </html>
