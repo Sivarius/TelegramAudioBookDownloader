@@ -1,9 +1,11 @@
 pub mod audio_filter;
 pub mod channel_ref;
 pub mod credentials;
+pub mod download;
 pub mod gateway;
 pub mod grammers_client;
 pub mod login;
 pub mod qr;
+pub mod retry;
 pub mod session;
 pub mod transport;

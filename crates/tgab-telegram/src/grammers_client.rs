@@ -9,15 +9,18 @@ use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use async_trait::async_trait;
-use grammers_client::client::PasswordToken;
+use grammers_client::client::{DownloadIter, PasswordToken};
 use grammers_client::sender::{ConnectionParams, SenderPoolFatHandle};
 use grammers_client::session::Session;
+use grammers_client::session::types::{PeerId, PeerKind, PeerRef};
 use grammers_client::tl;
 use grammers_client::{Client, InvocationError, SenderPool, SignInError};
 use tgab_config::ProxyConfig;
 
+use crate::download::{self, ChunkSource};
 use crate::gateway::{AudioMessage, LoginToken as GatewayLoginToken, QrPoll, TelegramGateway};
 use crate::login::{AuthorizedUser, LoginFlow, LoginToken, QrRpc};
+use crate::retry::{RetryPolicy, with_retry};
 use crate::session::{FileSession, load_or_create};
 use crate::transport::connection_params;
 
@@ -237,6 +240,7 @@ impl QrRpc for GrammersQrRpc {
 /// runner is spawned as a background task.
 pub struct GrammersGateway {
     client: Client,
+    session: Arc<FileSession>,
     flow: tokio::sync::Mutex<LoginFlow<GrammersQrRpc>>,
 }
 
@@ -246,9 +250,16 @@ impl GrammersGateway {
         let api_hash = api_hash.into();
         let (client, handle) =
             connect_client(Arc::clone(&session), api_id, ConnectionParams::default());
-        let rpc = GrammersQrRpc::from_parts(client.clone(), handle, session, api_id, api_hash);
+        let rpc = GrammersQrRpc::from_parts(
+            client.clone(),
+            handle,
+            Arc::clone(&session),
+            api_id,
+            api_hash,
+        );
         Self {
             client,
+            session,
             flow: tokio::sync::Mutex::new(LoginFlow::new(rpc)),
         }
     }
@@ -266,9 +277,16 @@ impl GrammersGateway {
         let params = connection_params(proxy)?;
         let api_hash = api_hash.into();
         let (client, handle) = connect_client(Arc::clone(&session), api_id, params);
-        let rpc = GrammersQrRpc::from_parts(client.clone(), handle, session, api_id, api_hash);
+        let rpc = GrammersQrRpc::from_parts(
+            client.clone(),
+            handle,
+            Arc::clone(&session),
+            api_id,
+            api_hash,
+        );
         Ok(Self {
             client,
+            session,
             flow: tokio::sync::Mutex::new(LoginFlow::new(rpc)),
         })
     }
@@ -295,11 +313,31 @@ impl GrammersGateway {
         let session = Arc::new(load_or_create(path)?);
         let api_hash = api_hash.into();
         let (client, handle) = connect_client(Arc::clone(&session), api_id, params);
-        let rpc = GrammersQrRpc::from_parts(client.clone(), handle, session, api_id, api_hash);
+        let rpc = GrammersQrRpc::from_parts(
+            client.clone(),
+            handle,
+            Arc::clone(&session),
+            api_id,
+            api_hash,
+        );
         Ok(Self {
             client,
+            session,
             flow: tokio::sync::Mutex::new(LoginFlow::new(rpc)),
         })
+    }
+
+    /// Resolve the cached (or ambient) peer reference for a marked channel id.
+    async fn channel_peer_ref(&self, channel_id: i64) -> Result<PeerRef> {
+        let peer_id = PeerId::from_bot_api_dialog_id(channel_id)
+            .ok_or_else(|| anyhow::anyhow!("invalid Telegram channel id {channel_id}"))?;
+        if peer_id.kind() != PeerKind::Channel {
+            bail!("Telegram id {channel_id} does not refer to a channel");
+        }
+        if let Some(peer_ref) = self.session.peer_ref(peer_id).await? {
+            return Ok(peer_ref);
+        }
+        Ok(peer_id.to_ambient_ref())
     }
 }
 
@@ -351,12 +389,75 @@ impl TelegramGateway for GrammersGateway {
 
     async fn download(
         &self,
-        _message: &AudioMessage,
-        _dest_path: &Path,
-        _progress: &(dyn Fn(u64, u64) + Send + Sync),
+        message: &AudioMessage,
+        dest_path: &Path,
+        progress: &(dyn Fn(u64, u64) + Send + Sync),
     ) -> Result<()> {
-        bail!("GrammersGateway::download is not implemented yet (T4.9)")
+        // Legacy `_is_local_file_valid` skip: do not touch the network when a
+        // complete local copy already exists.
+        if download::existing_file_valid(dest_path, message.size) {
+            return Ok(());
+        }
+
+        let peer = self.channel_peer_ref(message.channel_id).await?;
+        let messages = self
+            .client
+            .get_messages_by_id(peer, &[message.message_id])
+            .await?;
+        let media = messages
+            .into_iter()
+            .flatten()
+            .next()
+            .and_then(|fetched| fetched.media())
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Telegram message {} has no downloadable media",
+                    message.message_id
+                )
+            })?;
+
+        // Legacy Telethon config retried connection failures 5 times with a
+        // fixed 1 s delay; each attempt restarts the chunk stream because
+        // grammers' `DownloadIter` cannot resume after an error.
+        with_retry(
+            RetryPolicy::legacy(),
+            is_retryable_download_error,
+            || async {
+                let mut source = GrammersChunkSource {
+                    iter: self.client.iter_download(&media),
+                };
+                download::download_to_path(&mut source, dest_path, message.size, progress)
+                    .await
+                    .map(|_| ())
+            },
+        )
+        .await
     }
+}
+
+/// Adapts grammers' [`DownloadIter`] to the crate's [`ChunkSource`].
+struct GrammersChunkSource {
+    iter: DownloadIter,
+}
+
+#[async_trait]
+impl ChunkSource for GrammersChunkSource {
+    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>> {
+        Ok(self.iter.next().await?)
+    }
+}
+
+/// Connection-level failures that the legacy client retried.
+///
+/// Disk/write errors, invalid requests and incomplete files are returned
+/// immediately instead of burning through the retry budget.
+fn is_retryable_download_error(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<InvocationError>(),
+            Some(InvocationError::Io(_) | InvocationError::Transport(_))
+        )
+    })
 }
 
 fn authorized_user_from_authorization(
