@@ -1,3 +1,7 @@
+pub mod install;
+
+pub use install::*;
+
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};

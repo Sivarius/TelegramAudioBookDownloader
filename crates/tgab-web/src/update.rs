@@ -75,6 +75,7 @@ pub trait UpdateService: Send + Sync {
 pub struct RealUpdater {
     current_version: String,
     feed_url: String,
+    shutdown: Option<tokio_util::sync::CancellationToken>,
 }
 
 impl RealUpdater {
@@ -84,6 +85,7 @@ impl RealUpdater {
         Self {
             current_version: env!("CARGO_PKG_VERSION").to_string(),
             feed_url: tgab_updater::DEFAULT_FEED_URL.to_string(),
+            shutdown: None,
         }
     }
 
@@ -93,7 +95,15 @@ impl RealUpdater {
         Self {
             current_version: current_version.into(),
             feed_url: feed_url.into(),
+            shutdown: None,
         }
+    }
+
+    /// Sets the token cancelled once a verified update has been installed so
+    /// the app shuts down gracefully and the new version can take over.
+    pub fn with_shutdown(mut self, shutdown: tokio_util::sync::CancellationToken) -> Self {
+        self.shutdown = Some(shutdown);
+        self
     }
 }
 
@@ -144,7 +154,13 @@ impl UpdateService for RealUpdater {
             line: format!("Обновление {} загружено и проверено.", upgrade.latest),
         });
         emit_update_progress(state, None, "installing");
-        install_downloaded_update(&path)
+        let needs_shutdown = install_downloaded_update(&path)?;
+        // The installer (or the restarted portable exe) needs this process to
+        // exit: cancel the shutdown token so `tgab serve` stops gracefully.
+        if needs_shutdown && let Some(shutdown) = &self.shutdown {
+            shutdown.cancel();
+        }
+        Ok(())
     }
 }
 
@@ -214,7 +230,7 @@ pub async fn update_apply_handler(State(deps): State<AppDeps>) -> (StatusCode, J
 fn service_for(deps: &AppDeps) -> Arc<dyn UpdateService> {
     deps.updater
         .clone()
-        .unwrap_or_else(|| Arc::new(RealUpdater::new()))
+        .unwrap_or_else(|| Arc::new(RealUpdater::new().with_shutdown(deps.shutdown.clone())))
 }
 
 /// Emits an update progress entry on the SSE bus (`progress` event with id
@@ -284,28 +300,18 @@ fn sanitize_path_component(raw: &str, fallback: &str) -> String {
     }
 }
 
+/// Installs the verified update via `tgab-updater` (plan task T10.4): Inno
+/// Setup installer for installed builds, in-place swap + restart for portable
+/// builds. Returns whether the running app must shut down afterwards.
 #[cfg(windows)]
-fn install_downloaded_update(path: &Path) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    use std::process::Command;
-
-    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
-    Command::new(path)
-        .args([
-            "/VERYSILENT",
-            "/SUPPRESSMSGBOXES",
-            "/NORESTART",
-            "/CLOSEAPPLICATIONS",
-        ])
-        .creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS)
-        .spawn()
-        .map(|_| ())
-        .map_err(|err| format!("launch installer {}: {err}", path.display()))
+fn install_downloaded_update(path: &Path) -> Result<bool, String> {
+    let outcome = tgab_updater::install_windows(path)
+        .map_err(|err| format!("install update {}: {err:#}", path.display()))?;
+    Ok(outcome.requires_shutdown())
 }
 
 #[cfg(not(windows))]
-fn install_downloaded_update(path: &Path) -> Result<(), String> {
+fn install_downloaded_update(path: &Path) -> Result<bool, String> {
     Err(format!(
         "update installation is not supported on this platform (downloaded {})",
         path.display()
