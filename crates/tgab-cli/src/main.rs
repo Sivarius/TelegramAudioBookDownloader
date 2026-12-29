@@ -6,6 +6,7 @@ use clap::Parser;
 use tgab_cli::bootstrap::{grammers_qr_connector, open_qr_rpc};
 use tgab_cli::cli::{Cli, Command};
 use tgab_cli::doctor::{DoctorArgs, execute as execute_doctor};
+use tgab_cli::healthcheck::check_http;
 use tgab_cli::migrate_cli::{MigrateSqliteArgs, execute as execute_migrate_sqlite};
 use tgab_cli::qr_login::{QrLoginOptions, StdioIo, run_qr_login};
 use tgab_cli::serve::{ServeArgs, execute as execute_serve};
@@ -23,6 +24,25 @@ fn main() -> ExitCode {
         }),
         Some(Command::Doctor(args)) => run_doctor_cmd(args),
         Some(Command::Serve(args)) => run_serve_cmd(args),
+        Some(Command::Healthcheck { url }) => run_healthcheck_cmd(&url),
+    }
+}
+
+fn run_healthcheck_cmd(url: &str) -> ExitCode {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            eprintln!("error: failed to start Tokio runtime: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(check_http(url)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            let message = format!("{err:#}").replace(['\n', '\r'], " ");
+            eprintln!("error: {message}");
+            ExitCode::FAILURE
+        }
     }
 }
 

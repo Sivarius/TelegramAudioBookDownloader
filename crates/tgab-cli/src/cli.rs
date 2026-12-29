@@ -33,4 +33,9 @@ pub enum Command {
     Doctor(DoctorArgs),
     /// Serve the embedded web UI
     Serve(ServeArgs),
+    /// Probe an HTTP endpoint for health (exit 0 on 2xx, 1 otherwise)
+    Healthcheck {
+        /// URL to GET (e.g. http://127.0.0.1:8080/status)
+        url: String,
+    },
 }

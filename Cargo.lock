@@ -5003,6 +5003,7 @@ dependencies = [
  "image",
  "postgresql_embedded",
  "qrcode",
+ "reqwest 0.12.28",
  "rusqlite",
  "serde_json",
  "sqlx 0.8.6",

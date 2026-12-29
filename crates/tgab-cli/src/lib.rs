@@ -4,6 +4,7 @@ pub mod bootstrap;
 pub mod cli;
 pub mod doctor;
 pub mod embedded_pg;
+pub mod healthcheck;
 pub mod migrate;
 pub mod migrate_cli;
 pub mod qr_login;
