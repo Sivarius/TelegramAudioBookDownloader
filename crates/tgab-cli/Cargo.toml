@@ -1,0 +1,9 @@
+[package]
+name = "tgab-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
