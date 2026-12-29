@@ -294,6 +294,14 @@ Fill this in for each candidate/final release and keep it in the release PR or i
 - `embedded_pg` (date, result):
 - Installer build / clean-profile install (date, result):
 - Migration rehearsal (copy of `bot_data.sqlite3`, per-table counts, second run):
+  2026-12-29 on a copy of the real production `bot_data.sqlite3` (65 downloads; older 1.x
+  schema with only `app_settings`, `downloads`, `channel_state`) against the local test PG
+  in schema `tgab_rehearsal`. Dry run and first import: `app_settings 13/13`,
+  `downloads 65/65`, `channel_state 1/1`, `remote_uploads 0/0`, `local_file_meta 0/0`,
+  `channel_preferences 0/0`, `remote_listing_cache 0/0` (missing optional tables are treated
+  as empty; fixed during the rehearsal). Second run: `app_settings 0/13 (updated 13)`,
+  `downloads 0/65 (skipped 65)`, `channel_state 0/1 (updated 1)`, other four `0/0`.
+  `SELECT count(*)` in PG matched the SQLite source for all 7 tables; schema dropped after.
 - Updater from previous version (from → to, checksum rejection, restart):
 - Docker bundled mode (result):
 - Docker external mode (result):

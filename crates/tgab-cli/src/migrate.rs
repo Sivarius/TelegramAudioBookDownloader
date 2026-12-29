@@ -144,7 +144,7 @@ fn read_legacy_connection(conn: &Connection) -> Result<LegacyData> {
                 updated_at: row.get("updated_at")?,
             })
         })?,
-        remote_uploads: read_table(conn, "remote_uploads", |row| {
+        remote_uploads: read_optional_table(conn, "remote_uploads", |row| {
             Ok(RemoteUploadRow {
                 channel_id: row.get("channel_id")?,
                 message_id: row.get("message_id")?,
@@ -153,7 +153,7 @@ fn read_legacy_connection(conn: &Connection) -> Result<LegacyData> {
                 uploaded_at: row.get("uploaded_at")?,
             })
         })?,
-        local_file_meta: read_table(conn, "local_file_meta", |row| {
+        local_file_meta: read_optional_table(conn, "local_file_meta", |row| {
             Ok(LocalFileMetaRow {
                 channel_id: row.get("channel_id")?,
                 message_id: row.get("message_id")?,
@@ -164,7 +164,7 @@ fn read_legacy_connection(conn: &Connection) -> Result<LegacyData> {
                 updated_at: row.get("updated_at")?,
             })
         })?,
-        channel_preferences: read_table(conn, "channel_preferences", |row| {
+        channel_preferences: read_optional_table(conn, "channel_preferences", |row| {
             Ok(ChannelPreferencesRow {
                 channel_ref: row.get("channel_ref")?,
                 channel_id: row.get("channel_id")?,
@@ -181,7 +181,7 @@ fn read_legacy_connection(conn: &Connection) -> Result<LegacyData> {
                 updated_at: row.get("updated_at")?,
             })
         })?,
-        remote_listing_cache: read_table(conn, "remote_listing_cache", |row| {
+        remote_listing_cache: read_optional_table(conn, "remote_listing_cache", |row| {
             Ok(RemoteListingCacheRow {
                 channel_ref: row.get("channel_ref")?,
                 transport: row.get("transport")?,
@@ -681,6 +681,24 @@ async fn verify_row_counts(
         }
     }
     Ok(())
+}
+
+/// Reads a table introduced late in 1.x. Databases created by older 1.x builds do not
+/// have it; an absent table is treated as empty rather than an error.
+fn read_optional_table<T>(
+    conn: &Connection,
+    table: &str,
+    map: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Vec<T>> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        [table],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Ok(Vec::new());
+    }
+    read_table(conn, table, map)
 }
 
 fn read_table<T>(

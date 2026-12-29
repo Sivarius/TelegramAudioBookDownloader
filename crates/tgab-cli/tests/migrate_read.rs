@@ -147,6 +147,34 @@ fn migrate_read_missing_table_error_names_table() {
 }
 
 #[test]
+fn migrate_read_missing_optional_tables_are_empty() {
+    // Older 1.x databases predate remote_uploads, local_file_meta,
+    // channel_preferences and remote_listing_cache. They must read as empty
+    // instead of aborting the migration.
+    let dir = tempfile::tempdir().unwrap();
+    let path = writable_copy(&dir);
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "DROP TABLE remote_uploads;\n\
+             DROP TABLE local_file_meta;\n\
+             DROP TABLE channel_preferences;\n\
+             DROP TABLE remote_listing_cache;",
+        )
+        .unwrap();
+    }
+
+    let data = read_legacy(&path).unwrap();
+    assert_eq!(data.downloads.len(), 2);
+    assert_eq!(data.app_settings.len(), 2);
+    assert_eq!(data.channel_state.len(), 2);
+    assert!(data.remote_uploads.is_empty());
+    assert!(data.local_file_meta.is_empty());
+    assert!(data.channel_preferences.is_empty());
+    assert!(data.remote_listing_cache.is_empty());
+}
+
+#[test]
 fn migrate_read_ignores_unknown_extra_column() {
     let dir = tempfile::tempdir().unwrap();
     let path = writable_copy(&dir);

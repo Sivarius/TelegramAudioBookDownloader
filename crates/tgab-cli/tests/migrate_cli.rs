@@ -180,6 +180,100 @@ async fn migrate_cli_real_run_imports_and_prints_report() {
 }
 
 #[tokio::test]
+async fn migrate_cli_imports_legacy_db_missing_optional_tables() {
+    // Real v1 databases created before the SFTP/FTPS tables existed only have
+    // downloads, app_settings and channel_state. Importing one must succeed and
+    // report 0 rows for the four absent tables.
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("legacy.sqlite3");
+    std::fs::copy(fixture_path(), &db_path).unwrap();
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "DROP TABLE remote_uploads;\n\
+             DROP TABLE local_file_meta;\n\
+             DROP TABLE channel_preferences;\n\
+             DROP TABLE remote_listing_cache;\n\
+             DELETE FROM downloads WHERE message_id <> 101;\n\
+             DELETE FROM channel_state WHERE channel_id <> -1001234567890;\n\
+             DELETE FROM app_settings WHERE key <> 'API_ID';",
+        )
+        .unwrap();
+    }
+
+    let test_db = TestDb::new().await;
+    let out = run_tgab(&[
+        "migrate-sqlite",
+        "--from",
+        db_path.to_str().unwrap(),
+        "--database-url",
+        &test_database_url(),
+        "--schema",
+        test_db.schema(),
+    ]);
+    assert!(
+        out.status.success(),
+        "import failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "app_settings 1/1",
+            "downloads 1/1",
+            "channel_state 1/1",
+            "remote_uploads 0/0",
+            "local_file_meta 0/0",
+            "channel_preferences 0/0",
+            "remote_listing_cache 0/0",
+        ]
+    );
+    assert_eq!(table_count(test_db.pool(), "app_settings").await, 1);
+    assert_eq!(table_count(test_db.pool(), "downloads").await, 1);
+    assert_eq!(table_count(test_db.pool(), "channel_state").await, 1);
+    for table in [
+        "remote_uploads",
+        "local_file_meta",
+        "channel_preferences",
+        "remote_listing_cache",
+    ] {
+        assert_eq!(table_count(test_db.pool(), table).await, 0);
+    }
+
+    // Second run inserts nothing.
+    let second = run_tgab(&[
+        "migrate-sqlite",
+        "--from",
+        db_path.to_str().unwrap(),
+        "--database-url",
+        &test_database_url(),
+        "--schema",
+        test_db.schema(),
+    ]);
+    assert!(
+        second.status.success(),
+        "second import failed: stderr={}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let second_stdout = String::from_utf8_lossy(&second.stdout);
+    assert!(
+        second_stdout
+            .lines()
+            .any(|line| line.starts_with("downloads 0/1")),
+        "second run should skip all downloads, got: {second_stdout}"
+    );
+    assert!(
+        second_stdout
+            .lines()
+            .any(|line| line.starts_with("app_settings 0/1")),
+        "second run should update 0 app_settings, got: {second_stdout}"
+    );
+}
+
+#[tokio::test]
 async fn migrate_cli_invalid_legacy_exits_one_with_one_line_error() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("legacy.sqlite3");
