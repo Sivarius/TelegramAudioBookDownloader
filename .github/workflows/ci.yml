@@ -17,6 +17,10 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://tgab:tgab@127.0.0.1:5432/tgab_test
       DATABASE_URL: postgres://tgab:tgab@127.0.0.1:5432/tgab_test
+      # `postgresql_embedded` (bundled feature) queries the GitHub releases API
+      # in its build script; unauthenticated requests from shared runner IPs
+      # get 403 rate-limited. Authenticate with the ephemeral Actions token.
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
