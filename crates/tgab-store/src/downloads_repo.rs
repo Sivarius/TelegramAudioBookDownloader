@@ -119,6 +119,20 @@ impl<'a> DownloadsRepo<'a> {
         Ok(rows)
     }
 
+    /// Newest downloaded message id for `channel_id`, or `0` when the channel
+    /// has no download records (legacy `get_last_downloaded_message_id`
+    /// fallback query `SELECT COALESCE(MAX(message_id), 0) FROM downloads`).
+    pub async fn max_message_id_for_channel(&self, channel_id: i64) -> Result<i64> {
+        let max_id: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(message_id), 0)::bigint \
+             FROM downloads WHERE channel_id = $1",
+        )
+        .bind(channel_id)
+        .fetch_one(self.pool)
+        .await?;
+        Ok(max_id)
+    }
+
     /// First download record whose `file_path` equals the trimmed lookup key
     /// (legacy `get_download_record_by_file_path`; blank input returns `None`).
     pub async fn find_by_file_path(&self, file_path: &str) -> Result<Option<DownloadRow>> {

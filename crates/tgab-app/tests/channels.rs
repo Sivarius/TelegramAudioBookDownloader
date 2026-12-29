@@ -12,13 +12,17 @@ use async_trait::async_trait;
 use chrono::{Local, TimeDelta, Utc};
 use tgab_app::channels::{
     CHANNEL_REF_REQUIRED_MESSAGE, ChannelPreferencesUpdate, ChannelStatusOptions,
-    PREFERENCES_SAVED_MESSAGE, PreviewEntry, WORKER_BUSY_MESSAGE, collect_saved_channels_cached,
-    collect_saved_channels_status, is_check_due, latest_audio_message_id, parse_db_time,
+    PREFERENCES_SAVED_MESSAGE, PreviewEntry, WORKER_BUSY_MESSAGE, channels_delete,
+    collect_saved_channels_cached, collect_saved_channels_status,
+    effective_last_downloaded_message_id, is_check_due, latest_audio_message_id, parse_db_time,
     suggest_new_range, update_channel_preferences, upsert_current_channel_preference,
 };
 use tgab_store::channel_state_repo::ChannelStateRepo;
+use tgab_store::downloads_repo::DownloadsRepo;
+use tgab_store::listing_cache_repo::{CacheEntry, ListingCacheRepo};
 use tgab_store::models::ChannelStateRow;
 use tgab_store::preferences_repo::{PreferenceFlags, PreferencesRepo};
+use tgab_store::remote_uploads_repo::RemoteUploadsRepo;
 use tgab_store::test_support::TestDb;
 use tgab_telegram::gateway::{AudioMessage, LoginToken, QrPoll, TelegramGateway};
 
@@ -792,5 +796,153 @@ mod suggest_new_range_tests {
                 "last_downloaded_id": 0
             })
         );
+    }
+}
+
+// ── channels_delete / effective_last_downloaded_message_id ───────────
+
+mod channels_delete_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn deletes_preferences_state_listing_cache_downloads_and_uploads() {
+        let test_db = TestDb::new().await;
+        let prefs = PreferencesRepo::new(test_db.db());
+        let states = ChannelStateRepo::new(test_db.db());
+        let downloads = DownloadsRepo::new(test_db.db());
+        let uploads = RemoteUploadsRepo::new(test_db.db());
+        let listing = ListingCacheRepo::new(test_db.db());
+
+        prefs
+            .upsert_pref("ch1", 42, "Ch1", PreferenceFlags::default())
+            .await
+            .unwrap();
+        seed_state(&states, 42, "ch1", "Ch1", 10, None).await;
+        listing
+            .replace_for(
+                "ch1",
+                "ftps",
+                &[CacheEntry {
+                    name: "a.mp3".to_string(),
+                    path: "/remote/a.mp3".to_string(),
+                    item_type: Some("file".to_string()),
+                    item_size: None,
+                }],
+            )
+            .await
+            .unwrap();
+        downloads.mark_downloaded(42, 10, "/d/a.mp3").await.unwrap();
+        uploads
+            .record(42, 10, "sftp", "/remote/a.mp3")
+            .await
+            .unwrap();
+
+        let res = channels_delete(test_db.db(), " ch1 ").await.unwrap();
+
+        assert!(res.ok);
+        assert_eq!(res.message, "Канал удален из истории: ch1");
+        assert!(prefs.list().await.unwrap().is_empty());
+        assert!(states.list().await.unwrap().is_empty());
+        assert!(listing.list("ch1", "ftps").await.unwrap().is_empty());
+        assert!(downloads.list_for_channel(42).await.unwrap().is_empty());
+        assert!(uploads.list(42).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn blank_ref_is_rejected_without_touching_data() {
+        let test_db = TestDb::new().await;
+        let prefs = PreferencesRepo::new(test_db.db());
+        prefs
+            .upsert_pref("ch1", 42, "Ch1", PreferenceFlags::default())
+            .await
+            .unwrap();
+
+        let res = channels_delete(test_db.db(), "   ").await.unwrap();
+
+        assert!(!res.ok);
+        assert_eq!(res.message, CHANNEL_REF_REQUIRED_MESSAGE);
+        assert_eq!(prefs.list().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn channel_id_from_preferences_removes_downloads_without_state_row() {
+        let test_db = TestDb::new().await;
+        let prefs = PreferencesRepo::new(test_db.db());
+        let downloads = DownloadsRepo::new(test_db.db());
+        let uploads = RemoteUploadsRepo::new(test_db.db());
+
+        prefs
+            .upsert_pref("@prefonly", 555, "Pref", PreferenceFlags::default())
+            .await
+            .unwrap();
+        downloads.mark_downloaded(555, 5, "/d/c.mp3").await.unwrap();
+        uploads
+            .record(555, 5, "sftp", "/remote/c.mp3")
+            .await
+            .unwrap();
+
+        let res = channels_delete(test_db.db(), "@prefonly").await.unwrap();
+
+        assert!(res.ok);
+        assert!(prefs.list().await.unwrap().is_empty());
+        assert!(downloads.list_for_channel(555).await.unwrap().is_empty());
+        assert!(uploads.list(555).await.unwrap().is_empty());
+    }
+}
+
+mod effective_last_downloaded_message_id_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn prefers_state_cursor_for_ref_then_downloads_by_channel_id() {
+        let test_db = TestDb::new().await;
+        let states = ChannelStateRepo::new(test_db.db());
+        let downloads = DownloadsRepo::new(test_db.db());
+        let gateway = FakeGateway::new();
+
+        seed_state(&states, 42, "ch1", "Ch1", 30, None).await;
+        let id = effective_last_downloaded_message_id(&gateway, &states, &downloads, "ch1")
+            .await
+            .unwrap();
+        assert_eq!(id, 30);
+
+        // State cursor zero: fall back to the newest downloads row for the id.
+        seed_state(&states, 43, "ch2", "Ch2", 0, None).await;
+        downloads
+            .mark_downloaded(43, 25, "/d/25.ogg")
+            .await
+            .unwrap();
+        downloads
+            .mark_downloaded(43, 28, "/d/28.ogg")
+            .await
+            .unwrap();
+        let id = effective_last_downloaded_message_id(&gateway, &states, &downloads, "ch2")
+            .await
+            .unwrap();
+        assert_eq!(id, 28);
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_gateway_peer_id_and_propagates_errors() {
+        let test_db = TestDb::new().await;
+        let states = ChannelStateRepo::new(test_db.db());
+        let downloads = DownloadsRepo::new(test_db.db());
+
+        let gateway = FakeGateway::new().with_messages("@ch", vec![audio(888, 1)]);
+        downloads
+            .mark_downloaded(888, 50, "/d/50.ogg")
+            .await
+            .unwrap();
+        let id = effective_last_downloaded_message_id(&gateway, &states, &downloads, "@ch")
+            .await
+            .unwrap();
+        assert_eq!(id, 50);
+        assert_eq!(gateway.calls()[0].channel_ref, "@ch");
+
+        let failing = FakeGateway::new().with_error("@ch", "network down");
+        let err = effective_last_downloaded_message_id(&failing, &states, &downloads, "@ch")
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "network down");
     }
 }

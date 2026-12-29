@@ -24,8 +24,10 @@ tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["registry"] }
 
 [dev-dependencies]
+chrono.workspace = true
 http-body-util = "0.1"
 tempfile = "3"
+tgab-store = { path = "../tgab-store", features = ["test-support"] }
 tower = { version = "0.5", features = ["util"] }
 
 [lints]

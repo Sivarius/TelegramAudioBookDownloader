@@ -26,6 +26,7 @@
 //! (`{"error":"..."}`); upstream Telegram failures respond `502 Bad Gateway`.
 
 pub mod assets;
+pub mod channels_routes;
 pub mod checks;
 pub mod debug;
 pub mod events;
@@ -45,7 +46,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tgab_app::state::{AppState, QrFlowError, QrRpcFactory};
 use tgab_config::Settings;
-use tgab_telegram::gateway::QrPoll;
+use tgab_store::Db;
+use tgab_telegram::gateway::{QrPoll, TelegramGateway};
 use tgab_telegram::grammers_client::GrammersQrRpc;
 use tgab_telegram::login::QrRpc;
 use tgab_telegram::qr::qr_svg;
@@ -82,6 +84,14 @@ pub struct AppDeps {
     pub auto_update_enabled: bool,
     /// Guard preventing two concurrent update apply tasks.
     pub(crate) update_running: Arc<AtomicBool>,
+    /// Database handle backing the channel management endpoints
+    /// (`/channels_status`, `/channels_delete`, `/channels_preferences_update`,
+    /// `/suggest_new_range`). When absent those routes respond HTTP 500.
+    pub db: Option<Db>,
+    /// Telegram gateway backing live channel checks and the
+    /// `/suggest_new_range` gateway fallback. When absent the live routes
+    /// respond HTTP 500.
+    pub telegram_gateway: Option<Arc<dyn TelegramGateway>>,
 }
 
 impl AppDeps {
@@ -99,6 +109,8 @@ impl AppDeps {
             updater: None,
             auto_update_enabled: update::auto_update_enabled_from_env(),
             update_running: Arc::new(AtomicBool::new(false)),
+            db: None,
+            telegram_gateway: None,
         }
     }
 
@@ -142,6 +154,18 @@ impl AppDeps {
         self.auto_update_enabled = enabled;
         self
     }
+
+    /// Installs the database handle backing the channel management endpoints.
+    pub fn with_db(mut self, db: Db) -> Self {
+        self.db = Some(db);
+        self
+    }
+
+    /// Installs the Telegram gateway backing live channel checks.
+    pub fn with_telegram_gateway(mut self, gateway: Arc<dyn TelegramGateway>) -> Self {
+        self.telegram_gateway = Some(gateway);
+        self
+    }
 }
 
 /// Builds the application router with every registered route.
@@ -164,6 +188,22 @@ pub fn router(deps: AppDeps) -> Router {
         .route(
             "/warmup_ftps_manifest",
             post(checks::warmup_ftps_manifest_handler),
+        )
+        .route(
+            "/channels_status",
+            post(channels_routes::channels_status_handler),
+        )
+        .route(
+            "/channels_delete",
+            post(channels_routes::channels_delete_handler),
+        )
+        .route(
+            "/channels_preferences_update",
+            post(channels_routes::channels_preferences_update_handler),
+        )
+        .route(
+            "/suggest_new_range",
+            post(channels_routes::suggest_new_range_handler),
         )
         .route("/debug_logs", get(debug::debug_logs_handler))
         .route("/debug_mode", post(debug::debug_mode_handler))

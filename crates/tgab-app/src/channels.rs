@@ -20,6 +20,10 @@
 //! - [`collect_saved_channels_status`] — live check of saved channels with
 //!   worker-busy / unauthorized fallbacks (`legacy collect_saved_channels_status`);
 //! - [`update_channel_preferences`] — `/channels_preferences_update` core;
+//! - [`channels_delete`] — `/channels_delete` core (store-level fan-out delete);
+//! - [`effective_last_downloaded_message_id`] — last-downloaded cursor lookup
+//!   behind `/suggest_new_range` (state by ref → channel id → downloads →
+//!   gateway peer-id fallback);
 //! - [`suggest_new_range`] — `/suggest_new_range` range calculation.
 //!
 //! The legacy `run_periodic_checks_once` glue is intentionally not ported:
@@ -32,7 +36,10 @@
 use anyhow::Result;
 use chrono::{DateTime, Local, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
+use tgab_store::Db;
+use tgab_store::channel_data::delete_channel_data;
 use tgab_store::channel_state_repo::ChannelStateRepo;
+use tgab_store::downloads_repo::DownloadsRepo;
 use tgab_store::models::{ChannelPreferenceRow, ChannelStateRow};
 use tgab_store::preferences_repo::{PreferenceFlags, PreferencesRepo};
 use tgab_telegram::gateway::{AudioMessage, TelegramGateway};
@@ -648,6 +655,13 @@ pub async fn upsert_current_channel_preference(
     Ok(true)
 }
 
+/// Prefix of the `/channels_delete` success message (legacy `Канал удален из
+/// истории: {channel_ref}`).
+pub const CHANNEL_DELETED_MESSAGE_PREFIX: &str = "Канал удален из истории: ";
+/// Prefix of the `/suggest_new_range` error message when resolving the last
+/// downloaded message id fails.
+pub const SUGGEST_RANGE_ERROR_PREFIX: &str = "Не удалось вычислить диапазон новых: ";
+
 /// Saves a channel's preferences from `POST /channels_preferences_update`.
 ///
 /// A blank ref is rejected with `{ok: false, message: "channel_ref is
@@ -681,6 +695,93 @@ pub async fn update_channel_preferences(
         ok: true,
         message: PREFERENCES_SAVED_MESSAGE.to_string(),
     })
+}
+
+/// Deletes every stored record for `channel_ref` from `POST /channels_delete`.
+///
+/// Blank refs are rejected with `{ok: false, message: "channel_ref is
+/// required"}` (the handler maps that to HTTP 400). On success the store
+/// fan-out removes preferences, state, listing cache and (by resolved channel
+/// id) downloads and remote uploads, matching legacy `delete_channel_data`.
+pub async fn channels_delete(db: &Db, channel_ref: &str) -> Result<ApiResult> {
+    let reference = channel_ref.trim();
+    if reference.is_empty() {
+        return Ok(ApiResult {
+            ok: false,
+            message: CHANNEL_REF_REQUIRED_MESSAGE.to_string(),
+        });
+    }
+    delete_channel_data(db, reference).await?;
+    Ok(ApiResult {
+        ok: true,
+        message: format!("{CHANNEL_DELETED_MESSAGE_PREFIX}{reference}"),
+    })
+}
+
+/// Resolves the effective last downloaded message id for `channel_ref`, the
+/// value compared against preview message ids by `/suggest_new_range`.
+///
+/// Port of legacy `resolve_effective_last_downloaded_message_id`:
+/// 1. `channel_state.last_message_id` for the matching `channel_ref`;
+/// 2. else the row's `channel_id` → newest downloaded message id
+///    (`channel_state.last_message_id` by id, then `MAX(downloads.message_id)`);
+/// 3. else the gateway fallback: list the channel's audio messages to learn
+///    its peer id(s) and take the newest downloaded message id among them.
+pub async fn effective_last_downloaded_message_id(
+    gateway: &dyn TelegramGateway,
+    states: &ChannelStateRepo,
+    downloads: &DownloadsRepo<'_>,
+    channel_ref: &str,
+) -> Result<i64> {
+    let reference = channel_ref.trim();
+    let state = states.get_by_ref(reference).await?;
+    if let Some(row) = &state
+        && row.last_message_id > 0
+    {
+        return Ok(row.last_message_id);
+    }
+
+    let channel_id = state.as_ref().map_or(0, |row| row.channel_id);
+    if channel_id > 0 {
+        let last = last_downloaded_for_channel_id(states, downloads, channel_id).await?;
+        if last > 0 {
+            return Ok(last);
+        }
+    }
+
+    // Gateway fallback: legacy resolves the channel entity and checks the
+    // marked/bare peer id variants. The gateway exposes the resolved peer id
+    // through the audio messages of the channel, so probe them.
+    let messages = gateway.list_audio(reference, 0, DEFAULT_SCAN_LIMIT).await?;
+    let mut resolved_ids: Vec<i64> = messages
+        .iter()
+        .map(|message| message.channel_id)
+        .filter(|channel_id| *channel_id != 0)
+        .collect();
+    resolved_ids.sort_unstable();
+    resolved_ids.dedup();
+
+    let mut best = 0i64;
+    for id in resolved_ids {
+        let last = last_downloaded_for_channel_id(states, downloads, id).await?;
+        best = best.max(last);
+    }
+    Ok(best)
+}
+
+/// Legacy `get_last_downloaded_message_id(channel_id)`: the state cursor for
+/// the channel id, falling back to the newest `downloads` message id.
+async fn last_downloaded_for_channel_id(
+    states: &ChannelStateRepo,
+    downloads: &DownloadsRepo<'_>,
+    channel_id: i64,
+) -> Result<i64> {
+    if let Some(row) = states.get(channel_id).await?
+        && row.last_message_id > 0
+    {
+        return Ok(row.last_message_id);
+    }
+    downloads.max_message_id_for_channel(channel_id).await
 }
 
 /// Computes the new-chapter range for `/suggest_new_range` from the preview

@@ -348,7 +348,7 @@ fn remote_row(
     }
 }
 
-fn preview_of(deps: &AppDeps) -> Arc<dyn PreviewProvider> {
+pub(crate) fn preview_of(deps: &AppDeps) -> Arc<dyn PreviewProvider> {
     deps.preview_provider
         .clone()
         .unwrap_or_else(|| Arc::new(RealPreviewProvider::new()))

@@ -41,6 +41,29 @@ impl ChannelStateRepo {
         .with_context(|| format!("failed to read channel_state row for channel {channel_id}"))
     }
 
+    /// Returns the state row whose `channel_ref` matches `channel_ref`
+    /// (legacy `get_channel_state_by_ref` / `get_channel_id_by_ref`).
+    ///
+    /// The ref is trimmed; a blank ref and a missing row both yield `None`.
+    /// When several rows share a ref the lowest `channel_id` wins so the
+    /// lookup is deterministic.
+    pub async fn get_by_ref(&self, channel_ref: &str) -> Result<Option<ChannelStateRow>> {
+        let reference = channel_ref.trim();
+        if reference.is_empty() {
+            return Ok(None);
+        }
+        sqlx::query_as(
+            "SELECT channel_id, channel_ref, channel_title, download_folder, \
+             last_message_id, last_file_path, updated_at \
+             FROM channel_state WHERE channel_ref = $1 \
+             ORDER BY channel_id LIMIT 1",
+        )
+        .bind(reference)
+        .fetch_optional(&self.pool)
+        .await
+        .with_context(|| format!("failed to read channel_state row for ref {reference:?}"))
+    }
+
     /// Inserts or updates the row keyed by `channel_id`.
     ///
     /// `channel_ref`, `channel_title` and `download_folder` are overwritten from `row`.

@@ -727,7 +727,7 @@ pub fn parse_form_urlencoded(body: &str) -> BTreeMap<String, String> {
 
 /// `GET /`: renders the index page with the saved settings form.
 pub async fn index_handler(State(deps): State<AppDeps>) -> Response {
-    let values = match load_values(&deps).await {
+    let values = match load_saved_values(&deps).await {
         Ok(values) => values,
         Err(message) => return page_error(message),
     };
@@ -739,7 +739,7 @@ pub async fn index_handler(State(deps): State<AppDeps>) -> Response {
 /// run. Validation errors re-render the form with HTTP 200 and the error
 /// message in the result banner, exactly like the legacy handler.
 pub async fn start_handler(State(deps): State<AppDeps>, body: String) -> Response {
-    let values = match load_values(&deps).await {
+    let values = match load_saved_values(&deps).await {
         Ok(values) => values,
         Err(message) => return page_error(message),
     };
@@ -862,19 +862,44 @@ pub(crate) async fn parse_submitted_settings(
     body: &str,
     require_channel: bool,
 ) -> Result<(FormView, Settings), Response> {
-    let values = match load_values(deps).await {
+    let values = match load_saved_values(deps).await {
         Ok(values) => values,
         Err(message) => return Err(page_error(message)),
     };
-    let form_data = parse_form_urlencoded(body);
-    let form = form_from_request(&values, &env_lookup, &form_data);
-    match build_settings(&form, require_channel) {
-        Ok(settings) => Ok((form, settings)),
+    match build_submitted_settings(&values, body, require_channel) {
+        Ok((form, settings, _)) => Ok((form, settings)),
         Err(message) => {
-            let response = render_index(deps, form.clone(), message);
+            let form_data = parse_form_urlencoded(body);
+            let form = form_from_request(&values, &env_lookup, &form_data);
+            let response = render_index(deps, form, message);
             Err(response)
         }
     }
+}
+
+/// Loads the saved `app_settings` values from the installed store (empty map
+/// when no store is installed, e.g. in tests).
+pub(crate) async fn load_saved_values(deps: &AppDeps) -> Result<BTreeMap<String, String>, String> {
+    match &deps.settings_store {
+        Some(store) => store.load_all().await,
+        None => Ok(BTreeMap::new()),
+    }
+}
+
+/// Merges a submitted urlencoded `body` with the saved `values` and builds the
+/// validated [`Settings`] with `require_channel`.
+///
+/// Returns the merged form, the settings and the parsed submitted fields.
+/// Errors are the legacy Russian validation messages.
+pub(crate) fn build_submitted_settings(
+    values: &BTreeMap<String, String>,
+    body: &str,
+    require_channel: bool,
+) -> Result<(FormView, Settings, BTreeMap<String, String>), String> {
+    let form_data = parse_form_urlencoded(body);
+    let form = form_from_request(values, &env_lookup, &form_data);
+    let settings = build_settings(&form, require_channel)?;
+    Ok((form, settings, form_data))
 }
 
 /// Persists the settings form rows (legacy `store_settings` -> the 35
@@ -894,13 +919,6 @@ pub(crate) async fn persist_settings(
         }
     }
     Ok(())
-}
-
-async fn load_values(deps: &AppDeps) -> Result<BTreeMap<String, String>, String> {
-    match &deps.settings_store {
-        Some(store) => store.load_all().await,
-        None => Ok(BTreeMap::new()),
-    }
 }
 
 fn env_lookup(key: &str) -> Option<String> {
