@@ -4,3 +4,4 @@ pub mod download;
 pub mod scan;
 pub mod scheduler;
 pub mod state;
+pub mod upload_worker;
