@@ -1,41 +1,184 @@
 name: Release
 
+# Pushing a `v*` tag runs the test suite, then builds the release artifacts in
+# parallel and publishes them together with the `latest.json` update feed:
+#   - windows: Inno Setup installer (scripts/install/tgab.iss) -> tgab-windows-x64-setup.exe
+#   - linux:   tgab binary tarball                            -> tgab-linux-x64.tar.gz
+#   - docker:  amatsukine/telegram-audiobook-downloader:{<version>,latest}
+#   - publish: GitHub Release with the three files above + latest.json (sha256 per asset)
+#
+# The web redesign (Phase 11) is deferred: there is no SPA build step yet, the
+# artifacts ship the `tgab` binary only.
 on:
   push:
     tags:
       - 'v*'
 
 jobs:
-  release:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: tgab
+          POSTGRES_PASSWORD: tgab
+          POSTGRES_DB: tgab_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tgab" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://tgab:tgab@127.0.0.1:5432/tgab_test
+      DATABASE_URL: postgres://tgab:tgab@127.0.0.1:5432/tgab_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "rustfmt, clippy" }
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  windows:
+    needs:
+      - test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Derive version from tag
+        shell: bash
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      # Embedded PostgreSQL is linked into the binary; no SPA assets are built (Phase 11 deferred).
+      - name: Build tgab (release, embedded PostgreSQL)
+        run: cargo build --release -p tgab-cli --features embedded-pg
+      - name: Smoke test binary
+        run: ./target/release/tgab.exe --version
+      - name: Install Inno Setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          choco install innosetup -y --no-progress
+          # iscc is not on PATH for bash steps; expose the default install location.
+          echo "C:/Program Files (x86)/Inno Setup 6" >> "$GITHUB_PATH"
+      - name: Build installer (iscc)
+        shell: bash
+        run: |
+          set -euo pipefail
+          iscc "/DMyAppVersion=${VERSION}" scripts/install/tgab.iss
+          mkdir -p dist
+          cp "dist/tgab-${VERSION}-setup.exe" dist/tgab-windows-x64-setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tgab-windows-x64-setup
+          path: dist/tgab-windows-x64-setup.exe
+          if-no-files-found: error
+
+  linux:
+    needs:
+      - test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build tgab (release)
+        run: cargo build --release -p tgab-cli
+      - name: Smoke test binary
+        run: ./target/release/tgab --version
+      - name: Package tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/package
+          cp target/release/tgab dist/package/tgab
+          cp README.md dist/package/README.md
+          tar -czf dist/tgab-linux-x64.tar.gz -C dist/package tgab README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tgab-linux-x64
+          path: dist/tgab-linux-x64.tar.gz
+          if-no-files-found: error
+
+  docker:
+    needs:
+      - test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Derive version from tag
+        id: meta
+        shell: bash
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker-container
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          tags: |
+            amatsukine/telegram-audiobook-downloader:${{ steps.meta.outputs.version }}
+            amatsukine/telegram-audiobook-downloader:latest
+          labels: |
+            org.opencontainers.image.title=TGAB — Telegram Audiobook Downloader
+            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  publish:
+    needs:
+      - test
+      - windows
+      - linux
+      - docker
     runs-on: ubuntu-latest
     permissions:
       contents: write
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Download Windows installer
+        uses: actions/download-artifact@v4
         with:
-          python-version: "3.13"
-
-      - name: Sync dependencies
-        run: uv sync --all-groups
-
-      - name: Build zuv bundle
-        run: uv run zuv build -o dist/tgab.zuv.py
-
-      - name: Create release package
+          name: tgab-windows-x64-setup
+          path: dist
+      - name: Download Linux tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: tgab-linux-x64
+          path: dist
+      - name: Derive version from tag
+        shell: bash
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: Generate latest.json
+        shell: bash
         run: |
-          mkdir -p release
-          cp dist/tgab.zuv.py release/
-          cp run.bat release/
-          cd release
-          zip -r tgab.zip tgab.zuv.py run.bat
-
+          set -euo pipefail
+          cargo run --release --locked -p tgab-updater --bin gen-latest-json -- \
+            --version "${VERSION}" \
+            --notes-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}" \
+            --download-base "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}" \
+            --asset windows-x64-setup=dist/tgab-windows-x64-setup.exe \
+            --asset linux-x64=dist/tgab-linux-x64.tar.gz \
+            --output dist/latest.json
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: release/tgab.zip
+          files: |
+            dist/tgab-windows-x64-setup.exe
+            dist/tgab-linux-x64.tar.gz
+            dist/latest.json
           generate_release_notes: true
+          # Prerelease tags such as v2.0.0-rc.1 are marked as prereleases.
+          prerelease: ${{ contains(github.ref_name, '-') }}

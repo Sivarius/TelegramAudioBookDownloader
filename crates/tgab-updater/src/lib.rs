@@ -1,6 +1,8 @@
 pub mod install;
+pub mod manifest;
 
 pub use install::*;
+pub use manifest::*;
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -35,9 +37,12 @@ pub struct Asset {
 pub struct LatestRelease {
     #[serde(deserialize_with = "deserialize_version")]
     pub version: Version,
+    /// Release notes/documentation URL. Published as `notesUrl` (the shape
+    /// `gen-latest-json` writes); plain `notes` is still accepted on read.
     #[serde(
         default,
-        alias = "notesUrl",
+        rename = "notesUrl",
+        alias = "notes",
         deserialize_with = "deserialize_nullable_string"
     )]
     pub notes: String,

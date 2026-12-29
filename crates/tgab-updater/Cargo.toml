@@ -3,6 +3,11 @@ name = "tgab-updater"
 version.workspace = true
 edition.workspace = true
 
+# Release-feed generator run by the publish job of the release workflow.
+[[bin]]
+name = "gen-latest-json"
+path = "src/bin/gen-latest-json.rs"
+
 [dependencies]
 anyhow.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
