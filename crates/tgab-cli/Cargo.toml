@@ -8,7 +8,16 @@ name = "tgab"
 path = "src/main.rs"
 
 [dependencies]
+anyhow.workspace = true
 clap = { version = "4", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+qrcode = "0.14"
+tgab-telegram = { path = "../tgab-telegram" }
+tokio.workspace = true
+
+[dev-dependencies]
+async-trait = "0.1"
+tempfile = "3"
 
 [lints]
 workspace = true
