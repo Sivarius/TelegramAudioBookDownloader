@@ -12,12 +12,14 @@ anyhow.workspace = true
 chrono.workspace = true
 clap = { version = "4", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+postgresql_embedded = { version = "0.22", features = ["bundled"] }
 qrcode = "0.14"
 rusqlite = { version = "0.32", features = ["bundled"] }
 sqlx.workspace = true
 tgab-store = { path = "../tgab-store" }
 tgab-telegram = { path = "../tgab-telegram" }
 tokio.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 async-trait = "0.1"

@@ -2,6 +2,7 @@
 
 pub mod cli;
 pub mod doctor;
+pub mod embedded_pg;
 pub mod migrate;
 pub mod migrate_cli;
 pub mod qr_login;
