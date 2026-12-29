@@ -15,11 +15,15 @@
 //! * Recursive `MKD` (`ensure_remote_dir`), `TYPE I`, `PWD`, `SIZE`, `MDTM`,
 //!   `LIST`/`MLSD` parsing, rename and delete.
 
+use std::fs::File;
+use std::io::{Cursor, Read, Write};
 use std::net::{SocketAddr, ToSocketAddrs};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::NaiveDateTime;
+use sha2::{Digest, Sha256};
 use suppaftp::rustls::client::danger::{
     HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
 };
@@ -79,7 +83,13 @@ pub enum FtpsError {
     /// Operation attempted before [`FtpTransport::connect`] succeeded.
     #[error("FTPS не подключен")]
     NotConnected,
+    /// Remote verification failed after upload (legacy `FTPS verify failed: ...`).
+    #[error("{0}")]
+    VerifyFailed(String),
 }
+
+/// Progress callback: bytes transferred / total bytes.
+pub type FtpsProgressCallback = dyn Fn(u64, u64) + Send + Sync;
 
 /// Raw connection settings as they come from configuration/env (v1 `Settings`
 /// fields). [`FtpsOptions::from_raw`] validates and normalizes them.
@@ -173,6 +183,17 @@ pub fn normalize_remote_dir(path: &str) -> String {
         normalized = normalized.replace("//", "/");
     }
     normalized
+}
+
+/// Lowercase hexadecimal string for a digest.
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
 }
 
 /// Legacy encoding normalization: `(value or "auto").strip().lower()`, with
@@ -522,7 +543,7 @@ pub(crate) fn nlst_rows(names: &[String], remote_dir: &str, limit: usize) -> Vec
 /// Implemented by [`SuppaFtpTransport`] (real network) and by in-memory fakes
 /// in tests. The provided methods carry the legacy directory/listing logic
 /// (`ensure_remote_dir`, `list_dir_detailed`).
-pub trait FtpTransport {
+pub trait FtpTransport: Send {
     /// Open the control connection (TLS per `options.security_mode`) applying
     /// the configured connect/read timeouts. Does not authenticate.
     fn connect(&mut self, options: &FtpsOptions) -> Result<(), FtpsError>;
@@ -653,6 +674,47 @@ pub trait FtpTransport {
                 (rows, source)
             }
         }
+    }
+
+    /// Upload `local_path` to `remote_path` (`STOR`), creating/truncating the
+    /// remote file, reporting `(bytes_sent, total)` to `progress` as chunks
+    /// are written. Transports that do not support uploads keep the default
+    /// error.
+    fn upload_file(
+        &mut self,
+        _local_path: &Path,
+        _remote_path: &str,
+        _progress: Option<&FtpsProgressCallback>,
+    ) -> Result<(), FtpsError> {
+        Err(FtpsError::Protocol(
+            "upload is not supported by this transport".to_string(),
+        ))
+    }
+
+    /// Upload an in-memory payload to `remote_path` (`STOR`), used for the
+    /// manifest file and small metadata writes.
+    fn upload_bytes(&mut self, _remote_path: &str, _data: &[u8]) -> Result<(), FtpsError> {
+        Err(FtpsError::Protocol(
+            "upload is not supported by this transport".to_string(),
+        ))
+    }
+
+    /// Download the whole remote file (`RETR`) into memory.
+    fn retr_bytes(&mut self, _remote_path: &str) -> Result<Vec<u8>, FtpsError> {
+        Err(FtpsError::Protocol(
+            "download is not supported by this transport".to_string(),
+        ))
+    }
+
+    /// Stream the remote file and return its SHA-256 (lowercase hex) together
+    /// with the number of bytes streamed. The default downloads the whole file
+    /// through [`FtpTransport::retr_bytes`], matching the legacy
+    /// download-back hash verification.
+    fn sha256_remote(&mut self, remote_path: &str) -> Result<(String, u64), FtpsError> {
+        let data = self.retr_bytes(remote_path)?;
+        let mut digest = Sha256::new();
+        digest.update(&data);
+        Ok((hex_lower(&digest.finalize()), data.len() as u64))
     }
 
     /// Whether [`FtpTransport::raw_listing`] returns raw server bytes (so
@@ -911,6 +973,64 @@ impl FtpTransport for SuppaFtpTransport {
 
     fn is_connected(&self) -> bool {
         self.stream.is_some()
+    }
+
+    fn upload_file(
+        &mut self,
+        local_path: &Path,
+        remote_path: &str,
+        progress: Option<&FtpsProgressCallback>,
+    ) -> Result<(), FtpsError> {
+        let mut file = File::open(local_path).map_err(FtpsError::Io)?;
+        let total_size = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+        let stream = self.stream()?;
+        let mut data_stream = stream.put_with_stream(remote_path).map_err(map_ftp_error)?;
+        let mut buffer = vec![0u8; 256 * 1024];
+        let mut sent: u64 = 0;
+        let mut failure: Option<FtpsError> = None;
+        loop {
+            match file.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => {
+                    if let Err(err) = data_stream.write_all(&buffer[..read]) {
+                        failure = Some(FtpsError::Io(err));
+                        break;
+                    }
+                    sent += read as u64;
+                    if let Some(callback) = progress {
+                        callback(sent.min(total_size), total_size);
+                    }
+                }
+                Err(err) => {
+                    failure = Some(FtpsError::Io(err));
+                    break;
+                }
+            }
+        }
+        if let Some(err) = failure {
+            drop(data_stream);
+            return Err(err);
+        }
+        let stream = self.stream()?;
+        stream
+            .finalize_put_stream(data_stream)
+            .map_err(map_ftp_error)
+    }
+
+    fn upload_bytes(&mut self, remote_path: &str, data: &[u8]) -> Result<(), FtpsError> {
+        let mut cursor = Cursor::new(data);
+        self.stream()?
+            .put_file(remote_path, &mut cursor)
+            .map_err(map_ftp_error)?;
+        Ok(())
+    }
+
+    fn retr_bytes(&mut self, remote_path: &str) -> Result<Vec<u8>, FtpsError> {
+        let cursor = self
+            .stream()?
+            .retr_as_buffer(remote_path)
+            .map_err(map_ftp_error)?;
+        Ok(cursor.into_inner())
     }
 
     fn supports_raw_listing(&self) -> bool {
