@@ -5,6 +5,7 @@
 
 pub mod db;
 pub mod models;
+pub mod settings_repo;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
