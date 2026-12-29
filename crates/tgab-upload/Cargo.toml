@@ -16,6 +16,7 @@ sha2 = "0.10"
 # `connect_secure_implicit`, the only implicit-FTPS constructor.
 suppaftp = { version = "8", features = ["rustls-ring", "deprecated"] }
 rustls-native-certs = "0.8"
+tgab-config = { path = "../tgab-config" }
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
