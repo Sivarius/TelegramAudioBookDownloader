@@ -59,11 +59,13 @@ before starting. The `tgab` healthcheck runs `tgab healthcheck http://127.0.0.1:
    ```
    Fill in `API_ID`, `API_HASH`, `PHONE`, and `CHANNEL_ID` (see the
    [README](../README.md#переменные-окружения)).
-2. Set the database password. The bundled `postgres` container uses `POSTGRES_PASSWORD`
-   (default `tgab`), while the app connects with the `DATABASE_URL` in
-   [compose.yaml](../compose.yaml). **Both must contain the same password** — with the
-   default password the URL inside the compose network is
-   `postgres://tgab:tgab@postgres:5432/tgab`. If you change one, change the other.
+2. Set the database password. Both the bundled `postgres` container and the app's
+   `DATABASE_URL` in [compose.yaml](../compose.yaml) are derived from the same
+   `POSTGRES_PASSWORD` variable (default `tgab`), so changing `POSTGRES_PASSWORD` in
+   `.env` updates both sides. With the default password the app connects to
+   `postgres://tgab:tgab@postgres:5432/tgab`. If the password contains URL-reserved
+   characters (`@`, `:`, `/`, `#`, `%`), percent-encode them in the `DATABASE_URL`
+   value in compose.yaml.
 3. Start the stack:
    ```bash
    docker compose up -d --build
@@ -172,9 +174,13 @@ anything to PostgreSQL:
 ```bash
 docker compose run --rm tgab migrate-sqlite \
   --from /data/bot_data.sqlite3 \
-  --database-url "postgres://tgab:<password>@postgres:5432/tgab" \
+  --database-url "postgres://tgab:tgab@postgres:5432/tgab" \
   --dry-run
 ```
+
+The URL above uses the bundled default password (`tgab`). If you set a different
+`POSTGRES_PASSWORD` in `.env`, replace the password in `--database-url` with it — Compose
+does not expand `.env` variables inside the container command arguments.
 
 Real import — same command without `--dry-run`. Re-running is safe: identical rows are
 skipped and changed rows are updated (the report shows `(updated N)` / `(skipped N)`

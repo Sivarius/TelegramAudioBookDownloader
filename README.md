@@ -96,8 +96,12 @@ sudo apt-get install -y docker-ce-cli docker-buildx-plugin docker-compose-plugin
 ```bash
 docker compose run --rm tgab migrate-sqlite \
   --from /data/bot_data.sqlite3 \
-  --database-url "postgres://tgab:${POSTGRES_PASSWORD:-tgab}@postgres:5432/tgab"
+  --database-url "postgres://tgab:tgab@postgres:5432/tgab"
 ```
+
+URL использует пароль PostgreSQL по умолчанию (`tgab`). Если в `.env` задан другой
+`POSTGRES_PASSWORD`, подставьте его в `--database-url` — переменные из `.env` внутри
+аргументов команды не раскрываются.
 
 Флаг `--dry-run` проверяет базу и печатает отчёт без записи в PostgreSQL.
 

@@ -65,6 +65,47 @@ fn compose_bundles_postgres_by_default() {
 }
 
 #[test]
+fn compose_database_url_password_matches_postgres_password() {
+    let yaml = read_repo_file("compose.yaml");
+
+    // Both the app URL and the postgres service must be derived from the same
+    // variable so overriding POSTGRES_PASSWORD in `.env` updates both sides.
+    let pw_var = "${POSTGRES_PASSWORD:-tgab}";
+    let url_var = "postgres://tgab:${POSTGRES_PASSWORD:-tgab}@postgres:5432/tgab";
+    assert!(
+        yaml.contains(&format!("POSTGRES_PASSWORD: {pw_var}")),
+        "bundled postgres must initialize with the POSTGRES_PASSWORD variable"
+    );
+    assert!(
+        yaml.contains(&format!("DATABASE_URL: {url_var}")),
+        "tgab must build DATABASE_URL from the same POSTGRES_PASSWORD variable"
+    );
+    // `***` is what redacted tool output shows for a URL password; it must never
+    // end up as the literal password in the compose file.
+    assert!(
+        !yaml.contains("postgres://tgab:***@postgres:5432/tgab") && !yaml.contains("***"),
+        "redaction placeholder must not be a literal password"
+    );
+}
+
+#[test]
+fn docs_use_the_default_bundled_database_url() {
+    // Rendered URL with the bundled default password `POSTGRES_PASSWORD:-tgab`.
+    let default_url = "postgres://tgab:tgab@postgres:5432/tgab";
+    for doc in ["README.md", "docs/DOCKER.md"] {
+        let text = read_repo_file(doc);
+        assert!(
+            text.contains(default_url),
+            "{doc} must document the default bundled URL {default_url}"
+        );
+        assert!(
+            !text.contains("postgres://tgab:<password>@postgres:5432/tgab"),
+            "{doc} must not leave the bundled SQLite import example as a placeholder"
+        );
+    }
+}
+
+#[test]
 fn legacy_compose_files_are_gone() {
     for legacy in ["docker-compose.yml", "docker-compose.prod.yml"] {
         let path = repo_root().join(legacy);
