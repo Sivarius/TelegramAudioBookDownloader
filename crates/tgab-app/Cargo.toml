@@ -8,12 +8,15 @@ anyhow.workspace = true
 async-trait = "0.1"
 chrono.workspace = true
 serde.workspace = true
+tgab-store = { path = "../tgab-store" }
+tgab-telegram = { path = "../tgab-telegram" }
 tokio.workspace = true
 tokio-util = "0.7"
 tracing.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+tgab-store = { path = "../tgab-store", features = ["test-support"] }
 
 [lints]
 workspace = true
