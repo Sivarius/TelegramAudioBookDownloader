@@ -3,8 +3,12 @@
 //!
 //! Startup sequence:
 //!
-//! 1. resolve `DATABASE_URL` / `DB_SCHEMA`, connect PostgreSQL and load
-//!    [`Settings`] with the legacy environment-over-`app_settings` precedence;
+//! 1. select the storage mode ([`resolve_pg_mode`]): an explicit `DATABASE_URL`
+//!    means external PostgreSQL, otherwise a build with the `embedded-pg`
+//!    feature starts/reuses the embedded local cluster under the data root
+//!    (`TGAB_PG_MODE=external|embedded` forces either mode), resolve `DB_SCHEMA`,
+//!    connect and load [`Settings`] with the legacy environment-over-`app_settings`
+//!    precedence;
 //! 2. install a `tracing` subscriber with a reloadable `EnvFilter` and wire its
 //!    handle into [`DebugController`] for `POST /debug_mode`;
 //! 3. build the runtime dependencies ([`AppDeps`]) — settings store, database,
@@ -44,7 +48,11 @@ use tgab_web::{AppDeps, router as web_router};
 use tracing_appender::non_blocking::WorkerGuard;
 
 use crate::bootstrap::{connect_gateway, database_target};
+use crate::embedded_pg::{EmbeddedPostgres, ensure_running};
 use crate::paths::{Paths, resolve_paths, rolling_log_writer};
+use crate::pg_mode::{
+    DATABASE_URL_REQUIRED, EMBEDDED_PG_AVAILABLE, PgMode, embedded_data_root, resolve_pg_mode,
+};
 
 /// Legacy initial idle message (`web/runtime.py` `worker_status["message"]`).
 pub const INITIAL_IDLE_MESSAGE: &str = "Ожидание запуска.";
@@ -89,6 +97,11 @@ pub struct LoadedServe {
     pub db: Db,
     /// Listen address and browser preference.
     pub bind: ServeBind,
+    /// Selected PostgreSQL storage mode.
+    pub mode: PgMode,
+    /// Embedded PostgreSQL started (or reused) for [`PgMode::Embedded`]; it is
+    /// stopped again on graceful shutdown.
+    pub embedded_pg: Option<EmbeddedPostgres>,
 }
 
 /// Which background workers [`start_workers`] managed to spawn.
@@ -212,10 +225,32 @@ pub fn schedule_browser(open: bool, url: &str) {
     });
 }
 
+/// Creates the application schema inside the embedded cluster.
+///
+/// External databases are prepared by the operator (`scripts/pg/bootstrap-shared.sql`),
+/// while the embedded cluster is owned by the app, so the schema (and its
+/// migrations, run by [`Db::connect`]) is created here on first use.
+async fn ensure_embedded_schema(database_url: &str, schema: &str) -> Result<()> {
+    use sqlx::Connection as _;
+
+    let mut conn = sqlx::PgConnection::connect(database_url)
+        .await
+        .context("failed to connect to embedded PostgreSQL")?;
+    let result = sqlx::query(&format!("CREATE SCHEMA IF NOT EXISTS \"{schema}\""))
+        .execute(&mut conn)
+        .await
+        .with_context(|| format!("failed to create schema {schema:?} in embedded PostgreSQL"));
+    let _ = conn.close().await;
+    result.map(|_| ())
+}
+
 /// Connects PostgreSQL and resolves the full serve configuration.
 ///
-/// `DATABASE_URL` is required: without a database the parity UI has no settings
-/// store or channel state. `DB_SCHEMA` defaults to `tgab` (shared with
+/// The storage mode follows [`resolve_pg_mode`]: `DATABASE_URL` selects external
+/// PostgreSQL, otherwise a build with the `embedded-pg` feature starts (or
+/// reuses) the local embedded cluster under the data directory and derives the
+/// connection URL from it. Without either, serving fails with
+/// [`DATABASE_URL_REQUIRED`]. `DB_SCHEMA` defaults to `tgab` (shared with
 /// `tgab doctor`). Stored `app_settings` values are merged under the
 /// environment exactly like [`crate::bootstrap::load_settings_from_env_and_db`].
 pub async fn load_serve_config(
@@ -223,24 +258,67 @@ pub async fn load_serve_config(
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<LoadedServe> {
     let target = database_target(env);
-    let url = target.url.ok_or_else(|| {
-        anyhow!(
-            "DATABASE_URL is required to serve the web UI (set it to a PostgreSQL connection URL)"
-        )
-    })?;
+    let mode = resolve_pg_mode(env, EMBEDDED_PG_AVAILABLE)?;
     if !is_valid_schema(&target.schema) {
         bail!("invalid schema name {:?}", target.schema);
     }
-    let db = Db::connect(&url, &target.schema)
-        .await
-        .with_context(|| format!("failed to connect to PostgreSQL schema {:?}", target.schema))?;
-    let db_values = SettingsRepo::new(&db)
-        .all()
-        .await
-        .context("failed to read app_settings from PostgreSQL")?;
-    let settings = load_settings(env, &db_values)?;
-    let bind = resolve_bind(args, &settings);
-    Ok(LoadedServe { settings, db, bind })
+
+    let (url, embedded_pg) = match mode {
+        PgMode::External => {
+            let url = target
+                .url
+                .clone()
+                .ok_or_else(|| anyhow!(DATABASE_URL_REQUIRED))?;
+            (url, None)
+        }
+        PgMode::Embedded => {
+            let root = embedded_data_root(env)?;
+            let pg = ensure_running(&root).await.with_context(|| {
+                format!("failed to start embedded PostgreSQL in {}", root.display())
+            })?;
+            (pg.database_url().to_string(), Some(pg))
+        }
+    };
+
+    let loaded = async {
+        if mode == PgMode::Embedded {
+            ensure_embedded_schema(&url, &target.schema).await?;
+        }
+        let db = Db::connect(&url, &target.schema).await.with_context(|| {
+            format!(
+                "failed to connect to PostgreSQL schema {:?} ({})",
+                target.schema,
+                mode.as_str()
+            )
+        })?;
+        let db_values = SettingsRepo::new(&db)
+            .all()
+            .await
+            .context("failed to read app_settings from PostgreSQL")?;
+        let settings = load_settings(env, &db_values)?;
+        let bind = resolve_bind(args, &settings);
+        Ok::<LoadedServe, anyhow::Error>(LoadedServe {
+            settings,
+            db,
+            bind,
+            mode,
+            embedded_pg: None,
+        })
+    }
+    .await;
+
+    match loaded {
+        Ok(mut loaded) => {
+            loaded.embedded_pg = embedded_pg;
+            Ok(loaded)
+        }
+        Err(err) => {
+            if let Some(pg) = embedded_pg {
+                let _ = pg.stop().await;
+            }
+            Err(err)
+        }
+    }
 }
 
 /// Spawns the background workers supervised by `stop_controls`.
@@ -432,11 +510,18 @@ fn init_debug_controller(
 /// Runs `tgab serve` until graceful shutdown.
 pub async fn execute(args: &ServeArgs) -> Result<()> {
     let env = |key: &str| std::env::var(key).ok();
-    let loaded = load_serve_config(args, &env).await?;
+    let LoadedServe {
+        settings,
+        db,
+        bind,
+        mode,
+        embedded_pg,
+    } = load_serve_config(args, &env).await?;
+    info!(mode = mode.as_str(), "PostgreSQL storage mode selected");
     let paths = resolve_paths(env);
-    let (debug, _log_guard) = init_debug_controller(&loaded.settings, &paths);
+    let (debug, _log_guard) = init_debug_controller(&settings, &paths);
 
-    let gateway: Option<Arc<dyn TelegramGateway>> = match connect_gateway(&loaded.settings) {
+    let gateway: Option<Arc<dyn TelegramGateway>> = match connect_gateway(&settings) {
         Ok(gateway) => Some(Arc::new(gateway)),
         Err(err) => {
             let reason = format!("{err:#}").replace(['\n', '\r'], " ");
@@ -453,20 +538,37 @@ pub async fn execute(args: &ServeArgs) -> Result<()> {
         stop_controls,
         shutdown,
         workers,
-    } = build_app(loaded.settings, loaded.db, gateway, debug);
+    } = build_app(settings, db, gateway, debug);
     info!(?workers, "background workers started");
 
-    let bind_addr = format!("{}:{}", loaded.bind.host, loaded.bind.port);
-    let listener = TcpListener::bind(&bind_addr)
-        .await
-        .with_context(|| format!("failed to bind {bind_addr}"))?;
-    let url = browser_url(&loaded.bind.host, loaded.bind.port);
+    let bind_addr = format!("{}:{}", bind.host, bind.port);
+    let listener = match TcpListener::bind(&bind_addr).await {
+        Ok(listener) => listener,
+        Err(err) => {
+            stop_embedded_pg(embedded_pg).await;
+            return Err(anyhow!(err).context(format!("failed to bind {bind_addr}")));
+        }
+    };
+    let url = browser_url(&bind.host, bind.port);
     info!("tgab web UI listening on {url}");
     println!("tgab web UI listening on {url}");
-    schedule_browser(loaded.bind.open_browser, &url);
+    schedule_browser(bind.open_browser, &url);
 
-    serve_on(listener, router, wait_for_shutdown(shutdown)).await?;
+    let serve_result = serve_on(listener, router, wait_for_shutdown(shutdown)).await;
     stop_controls.stop_all().await;
+    stop_embedded_pg(embedded_pg).await;
+    serve_result?;
     info!("tgab web UI stopped");
     Ok(())
+}
+
+/// Stops the embedded PostgreSQL cluster started for `tgab serve`, logging
+/// (rather than masking) a shutdown failure.
+async fn stop_embedded_pg(embedded_pg: Option<EmbeddedPostgres>) {
+    let Some(pg) = embedded_pg else {
+        return;
+    };
+    if let Err(err) = pg.stop().await {
+        warn!(error = %format!("{err:#}"), "failed to stop embedded PostgreSQL");
+    }
 }

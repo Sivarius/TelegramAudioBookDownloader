@@ -240,10 +240,15 @@ fn browser_command_targets_the_platform_opener() {
 #[tokio::test]
 async fn load_serve_config_requires_database_url() {
     let dir = TempDir::new().unwrap();
-    let env = env_of(&[(
-        "SESSION_PATH",
-        dir.path().join("telegram.session").display().to_string(),
-    )]);
+    // Pin external mode so this stays deterministic even when the test binary
+    // is built with the `embedded-pg` feature (T9.6).
+    let env = env_of(&[
+        (
+            "SESSION_PATH",
+            dir.path().join("telegram.session").display().to_string(),
+        ),
+        ("TGAB_PG_MODE", "external".to_string()),
+    ]);
     let err = load_serve_config(&no_args(), &env)
         .await
         .err()
