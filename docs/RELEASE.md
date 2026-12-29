@@ -279,11 +279,11 @@ Fill this in for each candidate/final release and keep it in the release PR or i
 
 | Field | Value |
 |---|---|
-| Version / tag | `vX.Y.Z` |
-| Date | `YYYY-MM-DD` |
-| Candidate or final | `rc` / `final` |
-| Commit | `<short sha>` |
-| Release workflow run | `<url>` |
+| Version / tag | `v2.0.0` |
+| Date | `2026-12-29` |
+| Candidate or final | `final` |
+| Commit | `release: v2.0.0 — Rust rewrite with PostgreSQL, Docker, QR login` (tagged `v2.0.0`, not pushed yet) |
+| Release workflow run | not run — tag push is deferred until the release commit is approved for pushing |
 
 ### Notes
 
@@ -293,6 +293,14 @@ Fill this in for each candidate/final release and keep it in the release PR or i
 - `sftp_integration` (server, date, result):
 - `embedded_pg` (date, result):
 - Installer build / clean-profile install (date, result):
+  2026-12-29 local gates: `[workspace.package] version = "2.0.0"`, `Cargo.lock` refreshed,
+  `cargo build --workspace`; `cargo fmt --all -- --check` clean;
+  `cargo clippy --workspace --all-targets -- -D warnings` clean;
+  `TEST_DATABASE_URL=postgres://tgab@127.0.0.1:55432/tgab_test cargo test --workspace`
+  → 781 passed, 0 failed, 8 ignored. NOT run: release workflow and published-asset checks
+  (tag not pushed by task instruction), clean Windows profile/VM install, manual QR login
+  and one real download, updater from 2.0.0-rc.1 (no published rc.1 feed), and Docker
+  bundled/external smoke tests (no Docker daemon on the build host; compose config only).
 - Migration rehearsal (copy of `bot_data.sqlite3`, per-table counts, second run):
   2026-12-29 on a copy of the real production `bot_data.sqlite3` (65 downloads; older 1.x
   schema with only `app_settings`, `downloads`, `channel_state`) against the local test PG

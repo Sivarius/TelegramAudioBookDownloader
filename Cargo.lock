@@ -5705,7 +5705,7 @@ dependencies = [
 
 [[package]]
 name = "tgab-app"
-version = "2.0.0-dev.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5725,7 +5725,7 @@ dependencies = [
 
 [[package]]
 name = "tgab-cli"
-version = "2.0.0-dev.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5758,11 +5758,11 @@ dependencies = [
 
 [[package]]
 name = "tgab-config"
-version = "2.0.0-dev.0"
+version = "2.0.0"
 
 [[package]]
 name = "tgab-store"
-version = "2.0.0-dev.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5776,7 +5776,7 @@ dependencies = [
 
 [[package]]
 name = "tgab-telegram"
-version = "2.0.0-dev.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5796,7 +5796,7 @@ dependencies = [
 
 [[package]]
 name = "tgab-updater"
-version = "2.0.0-dev.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5812,7 +5812,7 @@ dependencies = [
 
 [[package]]
 name = "tgab-upload"
-version = "2.0.0-dev.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -5833,7 +5833,7 @@ dependencies = [
 
 [[package]]
 name = "tgab-web"
-version = "2.0.0-dev.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "askama",
