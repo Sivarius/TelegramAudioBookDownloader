@@ -73,15 +73,33 @@ sudo apt-get install -y docker-ce-cli docker-buildx-plugin docker-compose-plugin
 
 ### Вариант B: Любая Docker-среда
 
+Стек по умолчанию — `compose.yaml`: контейнер `tgab` и встроенный `postgres:17-alpine`
+(данные PostgreSQL в `./pgdata`, приложение — в `./data` и `./downloads`).
+
 1. Скопируйте `.env.example` в `.env` и заполните переменные:
    ```bash
    cp .env.example .env
    ```
+   При желании задайте в `.env` надёжный `POSTGRES_PASSWORD` (по умолчанию `tgab`).
 2. Запустите:
    ```bash
    docker compose up -d
    ```
 3. Откройте http://localhost:8080 и авторизуйтесь в Telegram через веб-форму.
+
+#### Импорт данных из старой SQLite-версии
+
+Старые `docker-compose.yml` / `docker-compose.prod.yml` и SQLite-база `./data/bot_data.sqlite3`
+больше не используются — приложение работает только с PostgreSQL. Существующую базу можно
+перенести командой `tgab migrate-sqlite` (данные должны лежать в `./data`, смонтированном в `/data`):
+
+```bash
+docker compose run --rm tgab migrate-sqlite \
+  --from /data/bot_data.sqlite3 \
+  --database-url "postgres://tgab:${POSTGRES_PASSWORD:-tgab}@postgres:5432/tgab"
+```
+
+Флаг `--dry-run` проверяет базу и печатает отчёт без записи в PostgreSQL.
 
 ## Переменные окружения
 
