@@ -25,6 +25,8 @@
 //! Poll and password respond `409 Conflict` when no QR flow has been started
 //! (`{"error":"..."}`); upstream Telegram failures respond `502 Bad Gateway`.
 
+pub mod debug;
+
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -47,12 +49,25 @@ pub struct AppDeps {
     pub state: Arc<AppState>,
     /// Resolved application configuration.
     pub config: Settings,
+    /// Debug log path and tracing filter toggle (`/debug_logs`, `/debug_mode`).
+    pub debug: debug::DebugController,
 }
 
 impl AppDeps {
     /// Creates dependencies from shared state and resolved settings.
     pub fn new(state: Arc<AppState>, config: Settings) -> Self {
-        Self { state, config }
+        let debug = debug::DebugController::new(debug::default_debug_log_path(&config));
+        Self {
+            state,
+            config,
+            debug,
+        }
+    }
+
+    /// Replaces the debug controller (e.g. to install a tracing reload handle).
+    pub fn with_debug(mut self, debug: debug::DebugController) -> Self {
+        self.debug = debug;
+        self
     }
 }
 
@@ -67,6 +82,8 @@ pub fn router(deps: AppDeps) -> Router {
     }
     Router::new()
         .route("/status", get(status_handler))
+        .route("/debug_logs", get(debug::debug_logs_handler))
+        .route("/debug_mode", post(debug::debug_mode_handler))
         .route("/api/v1/auth/qr/start", post(qr_start_handler))
         .route("/api/v1/auth/qr/poll", post(qr_poll_handler))
         .route("/api/v1/auth/qr/password", post(qr_password_handler))

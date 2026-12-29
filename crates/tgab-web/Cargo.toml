@@ -12,6 +12,8 @@ tgab-app = { path = "../tgab-app" }
 tgab-config = { path = "../tgab-config" }
 tgab-telegram = { path = "../tgab-telegram" }
 tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["registry"] }
 
 [dev-dependencies]
 async-trait = "0.1"
