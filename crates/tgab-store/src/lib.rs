@@ -6,6 +6,7 @@
 pub mod db;
 pub mod downloads_repo;
 pub mod models;
+pub mod preferences_repo;
 pub mod settings_repo;
 
 #[cfg(any(test, feature = "test-support"))]
