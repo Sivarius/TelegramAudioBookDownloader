@@ -4,6 +4,7 @@
 //! applied on connect — plus a per-test schema harness behind the `test-support` feature.
 
 pub mod db;
+pub mod models;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
