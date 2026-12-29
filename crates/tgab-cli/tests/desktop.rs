@@ -161,7 +161,13 @@ fn tray_icon_rgba_has_expected_shape_and_visible_pixels() {
     assert_eq!(alpha_at(size - 1, size - 1), 0);
     assert_eq!(alpha_at(size / 2, size / 2), 255, "centre is opaque");
     assert!(
-        pixels.chunks_exact(4).filter(|px| px[3] > 0).count() > 100,
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[3] > 0)
+            .count()
+            > 100,
         "icon should contain a visible glyph"
     );
 
