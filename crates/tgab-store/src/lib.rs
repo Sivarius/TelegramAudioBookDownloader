@@ -3,8 +3,10 @@
 //! Exposes [`Db`] — a connection pool bound to one PostgreSQL schema, with embedded migrations
 //! applied on connect — plus a per-test schema harness behind the `test-support` feature.
 
+pub mod channel_state_repo;
 pub mod db;
 pub mod downloads_repo;
+pub mod local_meta_repo;
 pub mod models;
 pub mod preferences_repo;
 pub mod remote_uploads_repo;
