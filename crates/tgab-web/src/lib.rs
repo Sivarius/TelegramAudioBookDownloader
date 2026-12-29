@@ -32,8 +32,10 @@ pub mod events;
 pub mod forms;
 pub mod preview;
 pub mod templates;
+pub mod update;
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -70,6 +72,16 @@ pub struct AppDeps {
     pub preview_provider: Option<Arc<dyn preview::PreviewProvider>>,
     /// Cached preview rows rendered by the index page.
     pub preview_cache: preview::PreviewCache,
+    /// Update service backing `GET /api/v1/update` and
+    /// `POST /api/v1/update/apply`. When absent the production
+    /// [`update::RealUpdater`] is used.
+    pub updater: Option<Arc<dyn update::UpdateService>>,
+    /// Whether `POST /api/v1/update/apply` is allowed. Resolved from
+    /// `TGAB_AUTO_UPDATE` (`0` disables update application); tests override it
+    /// with [`AppDeps::with_auto_update`].
+    pub auto_update_enabled: bool,
+    /// Guard preventing two concurrent update apply tasks.
+    pub(crate) update_running: Arc<AtomicBool>,
 }
 
 impl AppDeps {
@@ -84,6 +96,9 @@ impl AppDeps {
             connection_checks: None,
             preview_provider: None,
             preview_cache: preview::PreviewCache::new(),
+            updater: None,
+            auto_update_enabled: update::auto_update_enabled_from_env(),
+            update_running: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -112,6 +127,19 @@ impl AppDeps {
     /// `POST /preview_ftps`.
     pub fn with_preview_provider(mut self, provider: Arc<dyn preview::PreviewProvider>) -> Self {
         self.preview_provider = Some(provider);
+        self
+    }
+
+    /// Installs the update service backing `GET /api/v1/update` and
+    /// `POST /api/v1/update/apply` (tests pass an in-memory fake).
+    pub fn with_updater(mut self, updater: Arc<dyn update::UpdateService>) -> Self {
+        self.updater = Some(updater);
+        self
+    }
+
+    /// Overrides whether `POST /api/v1/update/apply` is enabled.
+    pub fn with_auto_update(mut self, enabled: bool) -> Self {
+        self.auto_update_enabled = enabled;
         self
     }
 }
@@ -145,6 +173,8 @@ pub fn router(deps: AppDeps) -> Router {
         .route("/api/v1/auth/qr/password", post(qr_password_handler))
         .route("/api/v1/auth/status", get(auth_status_handler))
         .route("/api/v1/events", get(events::events_handler))
+        .route("/api/v1/update", get(update::update_status_handler))
+        .route("/api/v1/update/apply", post(update::update_apply_handler))
         .with_state(deps)
 }
 

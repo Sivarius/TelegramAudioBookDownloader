@@ -5106,6 +5106,7 @@ dependencies = [
  "tgab-config",
  "tgab-store",
  "tgab-telegram",
+ "tgab-updater",
  "tgab-upload",
  "tokio",
  "tokio-stream",
