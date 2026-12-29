@@ -20,4 +20,12 @@ dist/
 *.zuv.py
 *.zuv.py.bak
 hermes-plan.md
+/target
+/data
+/pgdata
+/downloads
+web/node_modules
+web/dist
+*.session
+.env
 
