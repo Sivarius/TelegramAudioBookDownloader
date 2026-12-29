@@ -10,25 +10,32 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use grammers_client::client::PasswordToken;
-use grammers_client::sender::SenderPoolFatHandle;
+use grammers_client::sender::{ConnectionParams, SenderPoolFatHandle};
 use grammers_client::session::Session;
 use grammers_client::tl;
 use grammers_client::{Client, InvocationError, SenderPool, SignInError};
+use tgab_config::ProxyConfig;
 
 use crate::gateway::{AudioMessage, LoginToken as GatewayLoginToken, QrPoll, TelegramGateway};
 use crate::login::{AuthorizedUser, LoginFlow, LoginToken, QrRpc};
 use crate::session::{FileSession, load_or_create};
+use crate::transport::connection_params;
 
 /// Build a connected grammers client on the given session.
 ///
 /// grammers 0.12 has no `Client::connect`: connections are established lazily by
-/// the [`SenderPool`] runner, which must be driven by a Tokio task.
-fn connect_client(session: Arc<FileSession>, api_id: i32) -> (Client, SenderPoolFatHandle) {
+/// the [`SenderPool`] runner, which must be driven by a Tokio task. The
+/// connection parameters carry the proxy URL built by [`crate::transport`].
+fn connect_client(
+    session: Arc<FileSession>,
+    api_id: i32,
+    params: ConnectionParams,
+) -> (Client, SenderPoolFatHandle) {
     let SenderPool {
         runner,
         handle,
         updates: _,
-    } = SenderPool::new(Arc::clone(&session), api_id);
+    } = SenderPool::with_configuration(Arc::clone(&session), api_id, params);
     let client = Client::new(handle.clone());
     tokio::spawn(runner.run());
     (client, handle)
@@ -57,8 +64,32 @@ impl GrammersQrRpc {
     ///
     /// Must be called from within a Tokio runtime.
     pub fn connect(session: Arc<FileSession>, api_id: i32, api_hash: impl Into<String>) -> Self {
-        let (client, handle) = connect_client(Arc::clone(&session), api_id);
+        let (client, handle) =
+            connect_client(Arc::clone(&session), api_id, ConnectionParams::default());
         Self::from_parts(client, handle, session, api_id, api_hash.into())
+    }
+
+    /// Connect a QR RPC adapter that tunnels through the configured proxy.
+    ///
+    /// Fails with a [`crate::transport::TransportError`] when the proxy type
+    /// is not supported by grammers instead of connecting directly.
+    ///
+    /// Must be called from within a Tokio runtime.
+    pub fn connect_with_proxy(
+        session: Arc<FileSession>,
+        api_id: i32,
+        api_hash: impl Into<String>,
+        proxy: &ProxyConfig,
+    ) -> Result<Self> {
+        let params = connection_params(proxy)?;
+        let (client, handle) = connect_client(Arc::clone(&session), api_id, params);
+        Ok(Self::from_parts(
+            client,
+            handle,
+            session,
+            api_id,
+            api_hash.into(),
+        ))
     }
 
     /// Load (or create) the session file at `path` and connect a QR RPC adapter.
@@ -71,6 +102,27 @@ impl GrammersQrRpc {
     ) -> Result<Self> {
         let session = load_or_create(path)?;
         Ok(Self::connect(Arc::new(session), api_id, api_hash))
+    }
+
+    /// Load (or create) the session file at `path` and connect a QR RPC adapter
+    /// that tunnels through the configured proxy.
+    pub fn connect_path_with_proxy(
+        path: impl AsRef<Path>,
+        api_id: i32,
+        api_hash: impl Into<String>,
+        proxy: &ProxyConfig,
+    ) -> Result<Self> {
+        let params = connection_params(proxy)?;
+        let session = load_or_create(path)?;
+        let session = Arc::new(session);
+        let (client, handle) = connect_client(Arc::clone(&session), api_id, params);
+        Ok(Self::from_parts(
+            client,
+            handle,
+            session,
+            api_id,
+            api_hash.into(),
+        ))
     }
 
     fn from_parts(
@@ -192,12 +244,33 @@ impl GrammersGateway {
     /// Connect a gateway over an existing session.
     pub fn connect(session: Arc<FileSession>, api_id: i32, api_hash: impl Into<String>) -> Self {
         let api_hash = api_hash.into();
-        let (client, handle) = connect_client(Arc::clone(&session), api_id);
+        let (client, handle) =
+            connect_client(Arc::clone(&session), api_id, ConnectionParams::default());
         let rpc = GrammersQrRpc::from_parts(client.clone(), handle, session, api_id, api_hash);
         Self {
             client,
             flow: tokio::sync::Mutex::new(LoginFlow::new(rpc)),
         }
+    }
+
+    /// Connect a gateway that tunnels through the configured proxy.
+    ///
+    /// Fails when the proxy type is not supported by grammers instead of
+    /// connecting directly.
+    pub fn connect_with_proxy(
+        session: Arc<FileSession>,
+        api_id: i32,
+        api_hash: impl Into<String>,
+        proxy: &ProxyConfig,
+    ) -> Result<Self> {
+        let params = connection_params(proxy)?;
+        let api_hash = api_hash.into();
+        let (client, handle) = connect_client(Arc::clone(&session), api_id, params);
+        let rpc = GrammersQrRpc::from_parts(client.clone(), handle, session, api_id, api_hash);
+        Ok(Self {
+            client,
+            flow: tokio::sync::Mutex::new(LoginFlow::new(rpc)),
+        })
     }
 
     /// Load (or create) the session file at `path` and connect a gateway.
@@ -208,6 +281,25 @@ impl GrammersGateway {
     ) -> Result<Self> {
         let session = load_or_create(path)?;
         Ok(Self::connect(Arc::new(session), api_id, api_hash))
+    }
+
+    /// Load (or create) the session file at `path` and connect a gateway that
+    /// tunnels through the configured proxy.
+    pub fn connect_path_with_proxy(
+        path: impl AsRef<Path>,
+        api_id: i32,
+        api_hash: impl Into<String>,
+        proxy: &ProxyConfig,
+    ) -> Result<Self> {
+        let params = connection_params(proxy)?;
+        let session = Arc::new(load_or_create(path)?);
+        let api_hash = api_hash.into();
+        let (client, handle) = connect_client(Arc::clone(&session), api_id, params);
+        let rpc = GrammersQrRpc::from_parts(client.clone(), handle, session, api_id, api_hash);
+        Ok(Self {
+            client,
+            flow: tokio::sync::Mutex::new(LoginFlow::new(rpc)),
+        })
     }
 }
 

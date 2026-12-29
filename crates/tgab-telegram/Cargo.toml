@@ -8,11 +8,12 @@ anyhow.workspace = true
 async-trait = "0.1"
 base64 = "0.22"
 chrono.workspace = true
-grammers-client = "0.12"
+grammers-client = { version = "0.12", features = ["proxy"] }
 grammers-session = { version = "0.12", default-features = false, features = ["serde"] }
 qrcode = "0.14"
 serde.workspace = true
 serde_json.workspace = true
+tgab-config = { path = "../tgab-config" }
 thiserror.workspace = true
 tokio.workspace = true
 
