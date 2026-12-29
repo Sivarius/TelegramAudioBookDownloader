@@ -1,38 +1,27 @@
-name: CI
-
-on:
-  push:
-    branches: [main, master]
-  pull_request:
-    branches: [main, master]
-
+name: ci
+on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
-
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: tgab
+          POSTGRES_PASSWORD: tgab
+          POSTGRES_DB: tgab_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tgab" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://tgab:tgab@127.0.0.1:5432/tgab_test
+      DATABASE_URL: postgres://tgab:tgab@127.0.0.1:5432/tgab_test
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          python-version: "3.13"
-
-      - name: Sync dependencies
-        run: uv sync --all-groups
-
-      - name: Run tests with coverage
-        run: uv run pytest --cov=src --cov-report=xml --cov-report=term
-
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v4
-        with:
-          files: ./coverage.xml
-          fail_ci_if_error: false
-
-      - name: Lint with ruff
-        run: uv run ruff check src/
-
-      # NOTE: mypy disabled until legacy typing in ftps_client.py / channels.py is cleaned up
-      # Run locally: uv run mypy src/ --ignore-missing-imports
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "rustfmt, clippy" }
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
