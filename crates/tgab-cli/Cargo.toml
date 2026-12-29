@@ -9,16 +9,20 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+chrono.workspace = true
 clap = { version = "4", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 qrcode = "0.14"
 rusqlite = { version = "0.32", features = ["bundled"] }
+sqlx.workspace = true
+tgab-store = { path = "../tgab-store" }
 tgab-telegram = { path = "../tgab-telegram" }
 tokio.workspace = true
 
 [dev-dependencies]
 async-trait = "0.1"
 tempfile = "3"
+tgab-store = { path = "../tgab-store", features = ["test-support"] }
 
 [lints]
 workspace = true

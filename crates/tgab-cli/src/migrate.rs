@@ -4,10 +4,14 @@
 //! positional index), so unknown extra columns are ignored while a missing or
 //! wrongly typed column produces an error naming the table, row and column.
 
+use std::collections::HashSet;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use rusqlite::{Connection, OpenFlags, Row};
+use sqlx::{Postgres, Transaction};
+use tgab_store::Db;
 
 /// Row of the legacy `downloads` table.
 #[derive(Debug, Clone, PartialEq)]
@@ -189,6 +193,432 @@ fn read_legacy_connection(conn: &Connection) -> Result<LegacyData> {
             })
         })?,
     })
+}
+
+/// Row counts for one table during [`import_legacy`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TableReport {
+    /// Rows newly inserted into the table.
+    pub inserted: u64,
+    /// Existing rows overwritten by an upsert (`0` for append-only tables).
+    pub updated: u64,
+    /// Legacy rows not written because the same key was already present or duplicated
+    /// (`0` for upsert tables).
+    pub skipped: u64,
+}
+
+/// Per-table outcome of [`import_legacy`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportReport {
+    pub app_settings: TableReport,
+    pub downloads: TableReport,
+    pub channel_state: TableReport,
+    pub remote_uploads: TableReport,
+    pub local_file_meta: TableReport,
+    pub channel_preferences: TableReport,
+    pub remote_listing_cache: TableReport,
+}
+
+impl ImportReport {
+    /// Every table with its report, in canonical (schema) order.
+    pub fn tables(&self) -> [(&'static str, TableReport); 7] {
+        [
+            ("app_settings", self.app_settings),
+            ("downloads", self.downloads),
+            ("channel_state", self.channel_state),
+            ("remote_uploads", self.remote_uploads),
+            ("local_file_meta", self.local_file_meta),
+            ("channel_preferences", self.channel_preferences),
+            ("remote_listing_cache", self.remote_listing_cache),
+        ]
+    }
+}
+
+/// Imports every legacy row into the PostgreSQL schema behind `db` inside one transaction.
+///
+/// Settings, channel state and channel preferences are upserted (`ON CONFLICT ... DO UPDATE`);
+/// downloads, remote uploads, local file metadata and the remote listing cache are append-only
+/// (`ON CONFLICT ... DO NOTHING`) because legacy has no update path for them. Timestamps are
+/// parsed as `%Y-%m-%d %H:%M:%S` or RFC 3339 and stored as UTC; legacy 0/1 integers become
+/// booleans.
+///
+/// After the inserts, each table's row count is compared with the number of distinct legacy
+/// primary keys. A mismatch (or any row-conversion error) rolls the whole transaction back and
+/// returns an error naming the table, expected and actual counts.
+pub async fn import_legacy(db: &Db, data: LegacyData) -> Result<ImportReport> {
+    let mut tx = db
+        .pool()
+        .begin()
+        .await
+        .context("failed to begin legacy import transaction")?;
+
+    match import_legacy_in_tx(&mut tx, &data).await {
+        Ok(report) => {
+            tx.commit()
+                .await
+                .context("failed to commit legacy import transaction")?;
+            Ok(report)
+        }
+        Err(err) => {
+            let _ = tx.rollback().await;
+            Err(err)
+        }
+    }
+}
+
+fn parse_timestamp(table: &str, row: usize, column: &str, raw: &str) -> Result<DateTime<Utc>> {
+    let trimmed = raw.trim();
+    if let Ok(parsed) = DateTime::parse_from_rfc3339(trimmed) {
+        return Ok(parsed.with_timezone(&Utc));
+    }
+    if let Ok(naive) = NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S") {
+        return Ok(naive.and_utc());
+    }
+    bail!(
+        "invalid timestamp in table `{table}` row {row} column `{column}`: {raw:?} \
+         (expected `%Y-%m-%d %H:%M:%S` or RFC 3339)"
+    )
+}
+
+fn parse_optional_timestamp(
+    table: &str,
+    row: usize,
+    column: &str,
+    raw: Option<&str>,
+) -> Result<Option<DateTime<Utc>>> {
+    match raw {
+        None => Ok(None),
+        Some(value) => parse_timestamp(table, row, column, value).map(Some),
+    }
+}
+
+fn parse_bool(table: &str, row: usize, column: &str, raw: i64) -> Result<bool> {
+    match raw {
+        0 => Ok(false),
+        1 => Ok(true),
+        other => bail!(
+            "invalid boolean in table `{table}` row {row} column `{column}`: {other} \
+             (expected 0 or 1)"
+        ),
+    }
+}
+
+/// Distinct legacy primary-key counts per table (duplicates within the legacy data collapse).
+fn expected_row_counts(data: &LegacyData) -> [(&'static str, u64); 7] {
+    let app_settings = data
+        .app_settings
+        .iter()
+        .map(|r| r.key.as_str())
+        .collect::<HashSet<_>>()
+        .len();
+    let downloads = data
+        .downloads
+        .iter()
+        .map(|r| (r.channel_id, r.message_id))
+        .collect::<HashSet<_>>()
+        .len();
+    let channel_state = data
+        .channel_state
+        .iter()
+        .map(|r| r.channel_id)
+        .collect::<HashSet<_>>()
+        .len();
+    let remote_uploads = data
+        .remote_uploads
+        .iter()
+        .map(|r| (r.channel_id, r.message_id, r.transport.as_str()))
+        .collect::<HashSet<_>>()
+        .len();
+    let local_file_meta = data
+        .local_file_meta
+        .iter()
+        .map(|r| (r.channel_id, r.message_id, r.file_path.as_str()))
+        .collect::<HashSet<_>>()
+        .len();
+    let channel_preferences = data
+        .channel_preferences
+        .iter()
+        .map(|r| r.channel_ref.as_str())
+        .collect::<HashSet<_>>()
+        .len();
+    let remote_listing_cache = data
+        .remote_listing_cache
+        .iter()
+        .map(|r| {
+            (
+                r.channel_ref.as_str(),
+                r.transport.as_str(),
+                r.file_name.as_str(),
+            )
+        })
+        .collect::<HashSet<_>>()
+        .len();
+
+    [
+        ("app_settings", app_settings as u64),
+        ("downloads", downloads as u64),
+        ("channel_state", channel_state as u64),
+        ("remote_uploads", remote_uploads as u64),
+        ("local_file_meta", local_file_meta as u64),
+        ("channel_preferences", channel_preferences as u64),
+        ("remote_listing_cache", remote_listing_cache as u64),
+    ]
+}
+
+async fn import_legacy_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    data: &LegacyData,
+) -> Result<ImportReport> {
+    let expected = expected_row_counts(data);
+    let mut report = ImportReport::default();
+
+    // app_settings: upsert
+    let table = "app_settings";
+    for (idx, row) in data.app_settings.iter().enumerate() {
+        let updated_at = parse_timestamp(table, idx, "updated_at", &row.updated_at)?;
+        let inserted: bool = sqlx::query_scalar(
+            "INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, $3) \
+             ON CONFLICT (key) DO UPDATE SET \
+                 value = EXCLUDED.value, updated_at = EXCLUDED.updated_at \
+             RETURNING (xmax = 0)",
+        )
+        .bind(&row.key)
+        .bind(&row.value)
+        .bind(updated_at)
+        .fetch_one(&mut **tx)
+        .await
+        .with_context(|| format!("failed to import table `{table}` row {idx}"))?;
+        if inserted {
+            report.app_settings.inserted += 1;
+        } else {
+            report.app_settings.updated += 1;
+        }
+    }
+
+    // downloads: append-only
+    let table = "downloads";
+    for (idx, row) in data.downloads.iter().enumerate() {
+        let downloaded_at = parse_timestamp(table, idx, "downloaded_at", &row.downloaded_at)?;
+        let written: Option<i32> = sqlx::query_scalar(
+            "INSERT INTO downloads (channel_id, message_id, file_path, downloaded_at) \
+             VALUES ($1, $2, $3, $4) \
+             ON CONFLICT (channel_id, message_id) DO NOTHING \
+             RETURNING 1",
+        )
+        .bind(row.channel_id)
+        .bind(row.message_id)
+        .bind(row.file_path.as_deref())
+        .bind(downloaded_at)
+        .fetch_optional(&mut **tx)
+        .await
+        .with_context(|| format!("failed to import table `{table}` row {idx}"))?;
+        if written.is_some() {
+            report.downloads.inserted += 1;
+        } else {
+            report.downloads.skipped += 1;
+        }
+    }
+
+    // channel_state: upsert
+    let table = "channel_state";
+    for (idx, row) in data.channel_state.iter().enumerate() {
+        let updated_at = parse_timestamp(table, idx, "updated_at", &row.updated_at)?;
+        let inserted: bool = sqlx::query_scalar(
+            "INSERT INTO channel_state \
+                 (channel_id, channel_ref, channel_title, download_folder, \
+                  last_message_id, last_file_path, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7) \
+             ON CONFLICT (channel_id) DO UPDATE SET \
+                 channel_ref = EXCLUDED.channel_ref, \
+                 channel_title = EXCLUDED.channel_title, \
+                 download_folder = EXCLUDED.download_folder, \
+                 last_message_id = EXCLUDED.last_message_id, \
+                 last_file_path = EXCLUDED.last_file_path, \
+                 updated_at = EXCLUDED.updated_at \
+             RETURNING (xmax = 0)",
+        )
+        .bind(row.channel_id)
+        .bind(row.channel_ref.as_deref())
+        .bind(row.channel_title.as_deref())
+        .bind(row.download_folder.as_deref())
+        .bind(row.last_message_id)
+        .bind(row.last_file_path.as_deref())
+        .bind(updated_at)
+        .fetch_one(&mut **tx)
+        .await
+        .with_context(|| format!("failed to import table `{table}` row {idx}"))?;
+        if inserted {
+            report.channel_state.inserted += 1;
+        } else {
+            report.channel_state.updated += 1;
+        }
+    }
+
+    // remote_uploads: append-only
+    let table = "remote_uploads";
+    for (idx, row) in data.remote_uploads.iter().enumerate() {
+        let uploaded_at = parse_timestamp(table, idx, "uploaded_at", &row.uploaded_at)?;
+        let written: Option<i32> = sqlx::query_scalar(
+            "INSERT INTO remote_uploads \
+                 (channel_id, message_id, transport, remote_path, uploaded_at) \
+             VALUES ($1, $2, $3, $4, $5) \
+             ON CONFLICT (channel_id, message_id, transport) DO NOTHING \
+             RETURNING 1",
+        )
+        .bind(row.channel_id)
+        .bind(row.message_id)
+        .bind(&row.transport)
+        .bind(row.remote_path.as_deref())
+        .bind(uploaded_at)
+        .fetch_optional(&mut **tx)
+        .await
+        .with_context(|| format!("failed to import table `{table}` row {idx}"))?;
+        if written.is_some() {
+            report.remote_uploads.inserted += 1;
+        } else {
+            report.remote_uploads.skipped += 1;
+        }
+    }
+
+    // local_file_meta: append-only
+    let table = "local_file_meta";
+    for (idx, row) in data.local_file_meta.iter().enumerate() {
+        let updated_at = parse_timestamp(table, idx, "updated_at", &row.updated_at)?;
+        let written: Option<i32> = sqlx::query_scalar(
+            "INSERT INTO local_file_meta \
+                 (channel_id, message_id, file_path, file_size, file_mtime, \
+                  file_sha256, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7) \
+             ON CONFLICT (channel_id, message_id, file_path) DO NOTHING \
+             RETURNING 1",
+        )
+        .bind(row.channel_id)
+        .bind(row.message_id)
+        .bind(&row.file_path)
+        .bind(row.file_size)
+        .bind(row.file_mtime)
+        .bind(&row.file_sha256)
+        .bind(updated_at)
+        .fetch_optional(&mut **tx)
+        .await
+        .with_context(|| format!("failed to import table `{table}` row {idx}"))?;
+        if written.is_some() {
+            report.local_file_meta.inserted += 1;
+        } else {
+            report.local_file_meta.skipped += 1;
+        }
+    }
+
+    // channel_preferences: upsert
+    let table = "channel_preferences";
+    for (idx, row) in data.channel_preferences.iter().enumerate() {
+        let check_new = parse_bool(table, idx, "check_new", row.check_new)?;
+        let auto_download = parse_bool(table, idx, "auto_download", row.auto_download)?;
+        let auto_sftp = parse_bool(table, idx, "auto_sftp", row.auto_sftp)?;
+        let auto_ftps = parse_bool(table, idx, "auto_ftps", row.auto_ftps)?;
+        let cleanup_local = parse_bool(table, idx, "cleanup_local", row.cleanup_local)?;
+        let has_new_audio = parse_bool(table, idx, "has_new_audio", row.has_new_audio)?;
+        let last_checked_at = parse_optional_timestamp(
+            table,
+            idx,
+            "last_checked_at",
+            row.last_checked_at.as_deref(),
+        )?;
+        let updated_at = parse_timestamp(table, idx, "updated_at", &row.updated_at)?;
+        let inserted: bool = sqlx::query_scalar(
+            "INSERT INTO channel_preferences \
+                 (channel_ref, channel_id, channel_title, check_new, auto_download, \
+                  auto_sftp, auto_ftps, cleanup_local, last_checked_at, has_new_audio, \
+                  latest_audio_id, last_error, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
+             ON CONFLICT (channel_ref) DO UPDATE SET \
+                 channel_id = EXCLUDED.channel_id, \
+                 channel_title = EXCLUDED.channel_title, \
+                 check_new = EXCLUDED.check_new, \
+                 auto_download = EXCLUDED.auto_download, \
+                 auto_sftp = EXCLUDED.auto_sftp, \
+                 auto_ftps = EXCLUDED.auto_ftps, \
+                 cleanup_local = EXCLUDED.cleanup_local, \
+                 last_checked_at = EXCLUDED.last_checked_at, \
+                 has_new_audio = EXCLUDED.has_new_audio, \
+                 latest_audio_id = EXCLUDED.latest_audio_id, \
+                 last_error = EXCLUDED.last_error, \
+                 updated_at = EXCLUDED.updated_at \
+             RETURNING (xmax = 0)",
+        )
+        .bind(&row.channel_ref)
+        .bind(row.channel_id)
+        .bind(row.channel_title.as_deref())
+        .bind(check_new)
+        .bind(auto_download)
+        .bind(auto_sftp)
+        .bind(auto_ftps)
+        .bind(cleanup_local)
+        .bind(last_checked_at)
+        .bind(has_new_audio)
+        .bind(row.latest_audio_id)
+        .bind(row.last_error.as_deref())
+        .bind(updated_at)
+        .fetch_one(&mut **tx)
+        .await
+        .with_context(|| format!("failed to import table `{table}` row {idx}"))?;
+        if inserted {
+            report.channel_preferences.inserted += 1;
+        } else {
+            report.channel_preferences.updated += 1;
+        }
+    }
+
+    // remote_listing_cache: append-only
+    let table = "remote_listing_cache";
+    for (idx, row) in data.remote_listing_cache.iter().enumerate() {
+        let updated_at = parse_timestamp(table, idx, "updated_at", &row.updated_at)?;
+        let written: Option<i32> = sqlx::query_scalar(
+            "INSERT INTO remote_listing_cache \
+                 (channel_ref, transport, file_name, remote_path, item_type, item_size, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7) \
+             ON CONFLICT (channel_ref, transport, file_name) DO NOTHING \
+             RETURNING 1",
+        )
+        .bind(&row.channel_ref)
+        .bind(&row.transport)
+        .bind(&row.file_name)
+        .bind(&row.remote_path)
+        .bind(row.item_type.as_deref())
+        .bind(row.item_size.as_deref())
+        .bind(updated_at)
+        .fetch_optional(&mut **tx)
+        .await
+        .with_context(|| format!("failed to import table `{table}` row {idx}"))?;
+        if written.is_some() {
+            report.remote_listing_cache.inserted += 1;
+        } else {
+            report.remote_listing_cache.skipped += 1;
+        }
+    }
+
+    verify_row_counts(tx, &expected).await?;
+    Ok(report)
+}
+
+async fn verify_row_counts(
+    tx: &mut Transaction<'_, Postgres>,
+    expected: &[(&'static str, u64)],
+) -> Result<()> {
+    for (table, expected_count) in expected {
+        let actual: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+            .fetch_one(&mut **tx)
+            .await
+            .with_context(|| format!("failed to count rows in table `{table}` after import"))?;
+        let actual = actual as u64;
+        if actual != *expected_count {
+            bail!(
+                "row count mismatch after import for table `{table}`: \
+                 expected {expected_count}, actual {actual}; transaction rolled back"
+            );
+        }
+    }
+    Ok(())
 }
 
 fn read_table<T>(
