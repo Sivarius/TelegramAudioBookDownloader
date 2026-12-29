@@ -14,6 +14,11 @@ on:
     tags:
       - 'v*'
 
+env:
+  # `postgresql_embedded` (bundled) queries the GitHub releases API from its
+  # build script; authenticate with the ephemeral Actions token to avoid 403s.
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
