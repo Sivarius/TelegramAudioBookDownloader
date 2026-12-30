@@ -453,6 +453,14 @@ impl UploadOrchestrator {
             ),
             None => String::new(),
         };
+        if !remote_verified {
+            tracing::warn!(
+                info = %info,
+                channel_id = request.channel_id,
+                message_id = request.message_id,
+                "upload refused by the transport backend"
+            );
+        }
 
         let cleanup = match transport {
             TransportKind::Sftp => self.settings.cleanup_local_after_sftp,

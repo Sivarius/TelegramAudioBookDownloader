@@ -185,7 +185,18 @@ impl FtpsManifestStore {
         if let Err(err) = self.load_from_remote(&manifest_path) {
             let text = err.message().to_ascii_lowercase();
             if !text.contains("550") && !text.contains("not found") {
+                tracing::warn!(
+                    manifest = %manifest_path,
+                    error = %err.message(),
+                    "FTPS manifest load failed; closing the connection"
+                );
                 self.client.close();
+            } else {
+                tracing::debug!(
+                    manifest = %manifest_path,
+                    error = %err.message(),
+                    "FTPS manifest not present; starting empty"
+                );
             }
         }
         self.loaded = true;

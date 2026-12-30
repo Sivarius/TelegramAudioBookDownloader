@@ -446,12 +446,15 @@ impl FtpsUploader {
         force_upload: bool,
     ) -> Result<(bool, String), FtpsError> {
         if !self.config.enabled {
+            tracing::warn!("FTPS upload refused: disabled in configuration");
             return Ok((false, "FTPS выключен.".to_string()));
         }
         if !self.is_connected() {
+            tracing::warn!("FTPS upload refused: transport is not connected");
             return Ok((false, "FTPS не подключен.".to_string()));
         }
         if self.remote_channel_dir.is_empty() {
+            tracing::warn!("FTPS upload refused: remote channel directory is not prepared");
             return Ok((false, "Не подготовлен удаленный каталог.".to_string()));
         }
         let file_name = match local_file_path
@@ -459,7 +462,13 @@ impl FtpsUploader {
             .map(|name| name.to_string_lossy().to_string())
         {
             Some(name) if !name.is_empty() => name,
-            _ => return Ok((false, "Пустое имя файла.".to_string())),
+            _ => {
+                tracing::warn!(
+                    path = %local_file_path.display(),
+                    "FTPS upload refused: empty file name"
+                );
+                return Ok((false, "Пустое имя файла.".to_string()));
+            }
         };
 
         let attempts = self.config.max_attempts.max(1);
