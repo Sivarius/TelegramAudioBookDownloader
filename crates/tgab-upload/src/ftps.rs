@@ -855,6 +855,11 @@ impl FtpTransport for SuppaFtpTransport {
         // (paths with Cyrillic names): suppaftp defaults to UTF-8, which makes
         // a cp1251 server create mojibake directories.
         stream.set_encoding(FtpEncoding::new(&options.encoding));
+        // Ignore the IP a server advertises in its PASV reply and dial the
+        // control connection's peer instead (legacy Python ftplib behaviour).
+        // Servers behind NAT/DNAT answer PASV with a WAN or loopback address,
+        // which is unreachable from inside the LAN (`Connection refused`).
+        stream.set_passive_nat_workaround(true);
         // Passive only: active mode is never exposed by this wrapper.
         stream.set_mode(Mode::Passive);
         self.stream = Some(stream);
