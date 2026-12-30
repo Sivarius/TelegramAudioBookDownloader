@@ -139,6 +139,73 @@ pub fn looks_like_mojibake(text: &str) -> bool {
     markers >= 2 || (markers >= 1 && chars.len() <= 4)
 }
 
+/// Encode `text` strictly with one named encoding ([`decode_strict`]'s
+/// counterpart). Returns `None` when the encoding name is unknown or a
+/// character cannot be represented in it.
+pub fn encode_strict(text: &str, encoding: &str) -> Option<Vec<u8>> {
+    match encoding.trim().to_ascii_lowercase().as_str() {
+        "utf-8" | "utf8" => Some(text.as_bytes().to_vec()),
+        "cp1251" | "windows-1251" | "win-1251" => text.chars().map(encode_cp1251_char).collect(),
+        "latin-1" | "latin1" | "iso-8859-1" => text
+            .chars()
+            .map(|ch| u8::try_from(u32::from(ch)).ok())
+            .collect(),
+        _ => None,
+    }
+}
+
+fn encode_cp1251_char(ch: char) -> Option<u8> {
+    let code = u32::from(ch);
+    if code < 0x80 {
+        return Some(code as u8);
+    }
+    CP1251_HIGH
+        .iter()
+        .position(|&candidate| candidate == ch)
+        .map(|index| (index as u8) + 0x80)
+}
+
+/// [`suppaftp::Encoding`] adapter for the configured `FTPS_ENCODING` value.
+///
+/// The FTP client encodes every command line (remote paths included) with this
+/// encoding. A server that expects cp1251 rejects UTF-8 path bytes — or worse,
+/// silently accepts them and creates mojibake directories — so the configured
+/// value has to be applied to the control connection, not only to listing
+/// decoding.
+#[derive(Debug, Clone)]
+pub struct FtpEncoding {
+    name: String,
+}
+
+impl FtpEncoding {
+    /// Build an encoding for the configured `FTPS_ENCODING` value
+    /// (`auto`/empty/unknown → `utf-8`).
+    pub fn new(configured: &str) -> Self {
+        Self {
+            name: normalize_encoding_name(configured),
+        }
+    }
+}
+
+impl suppaftp::Encoding for FtpEncoding {
+    fn decode(&self, bytes: &[u8]) -> String {
+        match self.name.as_str() {
+            "cp1251" => decode_strict(bytes, "cp1251").unwrap_or_default(),
+            "latin-1" => decode_strict(bytes, "latin-1").unwrap_or_default(),
+            _ => String::from_utf8_lossy(bytes).into_owned(),
+        }
+    }
+
+    fn encode(&self, text: &str) -> std::io::Result<Vec<u8>> {
+        encode_strict(text, &self.name).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("text is not representable in {}", self.name),
+            )
+        })
+    }
+}
+
 /// Result of decoding one raw listing payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedListing {

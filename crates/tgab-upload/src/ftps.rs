@@ -33,7 +33,7 @@ use suppaftp::rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, Signa
 use suppaftp::types::FileType as TransferType;
 use suppaftp::{FtpError, Mode, RustlsConnector, RustlsFtpStream, Status};
 
-use crate::ftps_encoding::{ListingDecoder, ListingKind, parse_listing_bytes};
+use crate::ftps_encoding::{FtpEncoding, ListingDecoder, ListingKind, parse_listing_bytes};
 
 /// Default connect/read timeout (legacy `FTPS_TIMEOUT_SECONDS`).
 pub const FTPS_TIMEOUT_SECONDS: u64 = 30;
@@ -851,6 +851,10 @@ impl FtpTransport for SuppaFtpTransport {
                 stream
             }
         };
+        // The configured FTPS_ENCODING must also cover command arguments
+        // (paths with Cyrillic names): suppaftp defaults to UTF-8, which makes
+        // a cp1251 server create mojibake directories.
+        stream.set_encoding(FtpEncoding::new(&options.encoding));
         // Passive only: active mode is never exposed by this wrapper.
         stream.set_mode(Mode::Passive);
         self.stream = Some(stream);
@@ -924,7 +928,29 @@ impl FtpTransport for SuppaFtpTransport {
 
     fn mdtm(&mut self, remote_path: &str) -> Result<Option<NaiveDateTime>, FtpsError> {
         match self.stream()?.mdtm(remote_path) {
-            Ok(value) => Ok(Some(value)),
+            Ok(value) => {
+                // suppaftp 13 returns a `jiff::civil::DateTime`; keep the
+                // chrono type the rest of the crate works with.
+                let date = chrono::NaiveDate::from_ymd_opt(
+                    i32::from(value.year()),
+                    u32::from(value.month().max(0) as u8),
+                    u32::from(value.day().max(0) as u8),
+                );
+                let datetime = date.and_then(|date| {
+                    date.and_hms_nano_opt(
+                        u32::from(value.hour().max(0) as u8),
+                        u32::from(value.minute().max(0) as u8),
+                        u32::from(value.second().max(0) as u8),
+                        value.subsec_nanosecond().max(0) as u32,
+                    )
+                });
+                match datetime {
+                    Some(datetime) => Ok(Some(datetime)),
+                    None => Err(FtpsError::Protocol(format!(
+                        "FTPS: invalid MDTM timestamp for {remote_path}"
+                    ))),
+                }
+            }
             Err(FtpError::UnexpectedResponse(response))
                 if response.status == Status::FileUnavailable =>
             {
@@ -1011,10 +1037,9 @@ impl FtpTransport for SuppaFtpTransport {
             drop(data_stream);
             return Err(err);
         }
-        let stream = self.stream()?;
-        stream
-            .finalize_put_stream(data_stream)
-            .map_err(map_ftp_error)
+        // suppaftp 13: the transfer stream finalizes itself and reads the
+        // server's completion reply.
+        data_stream.finish().map_err(map_ftp_error)
     }
 
     fn upload_bytes(&mut self, remote_path: &str, data: &[u8]) -> Result<(), FtpsError> {
@@ -1055,9 +1080,7 @@ impl FtpTransport for SuppaFtpTransport {
             .map_err(map_ftp_error)?;
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut data_stream, &mut bytes).map_err(FtpsError::Io)?;
-        stream
-            .close_data_connection(data_stream)
-            .map_err(map_ftp_error)?;
+        data_stream.finish().map_err(map_ftp_error)?;
         Ok(bytes)
     }
 }

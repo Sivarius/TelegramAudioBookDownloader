@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 
 use tgab_upload::ftps::{FtpTransport, FtpsError, FtpsOptions, RemoteListEntry, parse_mlsd_lines};
 use tgab_upload::ftps_encoding::{
-    ListingDecoder, ListingKind, decode_strict, encoding_candidates, looks_like_mojibake,
-    parse_listing_bytes, remote_names_from_entries,
+    ListingDecoder, ListingKind, decode_strict, encode_strict, encoding_candidates,
+    looks_like_mojibake, parse_listing_bytes, remote_names_from_entries,
 };
 use tgab_upload::ftps_name_resolver::{RemoteNameHost, resolve_remote_name_from_listing};
 
@@ -514,4 +514,64 @@ fn ftps_encoding_decoded_names_feed_name_resolver() {
     // name even when NFC/trim normalization is applied by the resolver.
     let resolved = resolve_remote_name_from_listing(&mut host, " Глава 1.mp3 ");
     assert_eq!(resolved, "Глава 1.mp3");
+}
+
+// ---------------------------------------------------------------------------
+// Command encoding (suppaftp::Encoding adapter)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ftps_encode_cp1251_roundtrips_cyrillic_names() {
+    let encoded = encode_strict("Мир Крипипасты", "cp1251").expect("cp1251 encodable");
+    assert_eq!(
+        encoded,
+        vec![
+            0xcc, 0xe8, 0xf0, 0x20, 0xca, 0xf0, 0xe8, 0xef, 0xe8, 0xef, 0xe0, 0xf1, 0xf2, 0xfb
+        ]
+    );
+    assert_eq!(
+        decode_strict(&encoded, "cp1251").expect("cp1251 decodable"),
+        "Мир Крипипасты"
+    );
+    assert_eq!(
+        encode_strict("Ёлка ёжик №1.mp3", "cp1251").expect("cp1251 encodable"),
+        YOLKA_CP1251.to_vec()
+    );
+}
+
+#[test]
+fn ftps_encoding_adapter_encodes_commands_in_cp1251_not_utf8() {
+    use suppaftp::Encoding as _;
+    use tgab_upload::ftps_encoding::FtpEncoding;
+
+    let encoding = FtpEncoding::new("cp1251");
+    let command = "MKD /ImportantBackUps/AudioBooks/Мир Крипипасты\r\n";
+    let bytes = encoding.encode(command).expect("encodable");
+    assert!(
+        bytes.contains(&0xcc) && bytes.contains(&0xe8),
+        "cp1251 bytes expected"
+    );
+    assert_ne!(
+        bytes,
+        command.as_bytes(),
+        "cp1251 must not collapse to UTF-8 bytes (mojibake regression)"
+    );
+
+    let cp = encode_strict("Глава 1.mp3", "cp1251").expect("cp1251 encodable");
+    assert_eq!(encoding.decode(&cp), "Глава 1.mp3");
+
+    // auto / unknown resolve to UTF-8
+    let utf8 = FtpEncoding::new("auto");
+    assert_eq!(utf8.encode("Глава 1").unwrap(), "Глава 1".as_bytes());
+}
+
+#[test]
+fn ftps_encode_strict_rejects_unrepresentable_characters() {
+    assert!(encode_strict("№", "latin-1").is_none());
+    assert!(encode_strict("Ёлка", "latin-1").is_none());
+    assert_eq!(encode_strict("abc", "utf-8").unwrap(), b"abc".to_vec());
+    assert_eq!(
+        encode_strict("café", "latin-1").unwrap(),
+        vec![0x63, 0x61, 0x66, 0xe9]
+    );
 }
