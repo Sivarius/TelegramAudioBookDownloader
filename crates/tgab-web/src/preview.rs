@@ -27,6 +27,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use tgab_config::Settings;
 use tgab_config::naming::sanitize_folder_name;
+use tgab_store::Db;
+use tgab_store::channel_state_repo::ChannelStateRepo;
 use tgab_telegram::credentials;
 use tgab_telegram::gateway::TelegramGateway;
 use tgab_telegram::grammers_client::GrammersGateway;
@@ -124,13 +126,25 @@ impl PreviewCache {
 
 /// Production [`PreviewProvider`] backed by the Telegram gateway and the FTPS
 /// transport.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct RealPreviewProvider;
+///
+/// Holds the database handle so the FTPS preview can resolve the channel's
+/// download folder name (`channel_state.download_folder` / `channel_title`)
+/// exactly like the legacy `fetch_ftps_preview` did.
+#[derive(Debug, Default, Clone)]
+pub struct RealPreviewProvider {
+    db: Option<Db>,
+}
 
 impl RealPreviewProvider {
     /// Creates the production preview provider.
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    /// Creates the production preview provider with a database handle used to
+    /// resolve the channel folder name for the remote FTPS preview.
+    pub fn with_db(db: Option<Db>) -> Self {
+        Self { db }
     }
 }
 
@@ -207,7 +221,7 @@ impl PreviewProvider for RealPreviewProvider {
         let Some(ftps) = settings.ftps.as_ref() else {
             return (false, MSG_FTPS_DISABLED.to_string(), Vec::new());
         };
-        match fetch_ftps_listing(settings, ftps).await {
+        match fetch_ftps_listing(self.db.as_ref(), settings, ftps).await {
             Ok((message, rows)) => (true, message, rows),
             Err(err) => (false, format!("FTPS preview error: {err}"), Vec::new()),
         }
@@ -229,10 +243,18 @@ fn ftps_options_for(ftps: &tgab_config::FtpsConfig) -> Result<FtpsOptions, FtpsE
 }
 
 async fn fetch_ftps_listing(
+    db: Option<&Db>,
     settings: &Settings,
     ftps: &tgab_config::FtpsConfig,
 ) -> Result<(String, Vec<FtpsRemotePreviewItem>), FtpsError> {
     let options = ftps_options_for(ftps)?;
+    let channel_ref = settings
+        .channel_id
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let channel_folder = resolve_channel_folder(db, &channel_ref).await;
     let mut transport = SuppaFtpTransport::new();
     let outcome = (|| -> Result<(String, Vec<FtpsRemotePreviewItem>), FtpsError> {
         transport.connect_and_login(&options)?;
@@ -242,13 +264,6 @@ async fn fetch_ftps_listing(
         } else {
             base_remote_raw
         };
-        let channel_ref = settings.channel_id.as_deref().unwrap_or("").trim();
-        let channel_source = if channel_ref.is_empty() {
-            "_"
-        } else {
-            channel_ref
-        };
-        let channel_folder = sanitize_folder_name(channel_source);
         let channel_remote = join_remote(base_remote, &channel_folder);
 
         let mut decoder = ListingDecoder::new(&options.encoding);
@@ -306,13 +321,13 @@ async fn fetch_ftps_listing(
                         list_source: ".".to_string(),
                     },
                 ];
-                return Ok((
-                    format!(
-                        "FTPS preview: channel dir empty/missing ({channel_remote}), base dir ({base_remote}) entries={base_count}."
-                    ),
-                    rows,
-                ));
             }
+            return Ok((
+                format!(
+                    "FTPS preview: channel dir empty/missing ({channel_remote}), base dir ({base_remote}) entries={base_count}."
+                ),
+                rows,
+            ));
         }
 
         Ok((
@@ -322,6 +337,61 @@ async fn fetch_ftps_listing(
     })();
     let _ = transport.quit();
     outcome
+}
+
+/// Legacy `fetch_ftps_preview` folder rule: prefer the basename of the recorded
+/// `channel_state.download_folder` (the folder v1 actually downloaded into and
+/// uploaded from), otherwise the sanitized channel title, and finally the raw
+/// channel reference (`"_"` when even that is missing).
+fn channel_folder_name(
+    channel_ref: &str,
+    channel_title: Option<&str>,
+    download_folder: Option<&str>,
+) -> String {
+    let download_folder = download_folder.unwrap_or("").trim();
+    if !download_folder.is_empty() {
+        // `Path(...).name` semantics: trailing separators are ignored.
+        let trimmed = download_folder.trim_end_matches(['/', '\\']);
+        let base = trimmed.rsplit(['/', '\\']).next().unwrap_or("").trim();
+        if !base.is_empty() {
+            return base.to_string();
+        }
+    }
+    let title = channel_title.unwrap_or("").trim();
+    let source = if !title.is_empty() {
+        title
+    } else if !channel_ref.trim().is_empty() {
+        channel_ref.trim()
+    } else {
+        "_"
+    };
+    sanitize_folder_name(source)
+}
+
+/// Resolves the remote channel folder for the FTPS preview from
+/// `channel_state`, mirroring the legacy `fetch_ftps_preview` lookup by
+/// `channel_ref` (no row → raw ref / `"_"` fallback).
+async fn resolve_channel_folder(db: Option<&Db>, channel_ref: &str) -> String {
+    let channel_ref = channel_ref.trim();
+    if channel_ref.is_empty() {
+        return channel_folder_name(channel_ref, None, None);
+    }
+    let row = match db {
+        Some(db) => ChannelStateRepo::new(db)
+            .get_by_ref(channel_ref)
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
+    match row {
+        Some(row) => channel_folder_name(
+            channel_ref,
+            row.channel_title.as_deref(),
+            row.download_folder.as_deref(),
+        ),
+        None => channel_folder_name(channel_ref, None, None),
+    }
 }
 
 fn join_remote(base: &str, name: &str) -> String {
@@ -351,7 +421,7 @@ fn remote_row(
 pub(crate) fn preview_of(deps: &AppDeps) -> Arc<dyn PreviewProvider> {
     deps.preview_provider
         .clone()
-        .unwrap_or_else(|| Arc::new(RealPreviewProvider::new()))
+        .unwrap_or_else(|| Arc::new(RealPreviewProvider::with_db(deps.db.clone())))
 }
 
 /// Persists the 35 settings keys plus the raw `ENABLE_PERIODIC_CHECKS` flag,
@@ -420,4 +490,55 @@ pub async fn refresh_ftps_preview_handler(State(deps): State<AppDeps>, body: Str
     deps.preview_cache
         .set_ftps_remote_preview_meta(message.clone());
     forms::render_index(&deps, form, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn channel_folder_prefers_download_folder_basename() {
+        assert_eq!(
+            channel_folder_name(
+                "-1002545785248",
+                Some("Сказания о Пастухе Богов"),
+                Some("/app/downloads/Сказания о Пастухе Богов"),
+            ),
+            "Сказания о Пастухе Богов"
+        );
+        // Trailing separators and Windows separators behave like `Path.name`.
+        assert_eq!(
+            channel_folder_name("-1", None, Some("C:\\data\\books\\Мир Крипипасты\\")),
+            "Мир Крипипасты"
+        );
+    }
+
+    #[test]
+    fn channel_folder_falls_back_to_sanitized_title_then_ref() {
+        assert_eq!(
+            channel_folder_name("-1002545785248", Some("Сказания о Пастухе Богов"), None),
+            sanitize_folder_name("Сказания о Пастухе Богов")
+        );
+        assert_eq!(
+            channel_folder_name("-1002545785248", Some("  "), Some("")),
+            sanitize_folder_name("-1002545785248")
+        );
+        assert_eq!(
+            channel_folder_name("", None, None),
+            sanitize_folder_name("_")
+        );
+    }
+
+    #[test]
+    fn channel_folder_never_uses_the_numeric_ref_when_title_is_known() {
+        // Regression: the FTPS preview listed `base_remote/<channel_ref>` and
+        // then silently fell back to the base directory listing.
+        let folder = channel_folder_name(
+            "-1002987670712",
+            Some("Мир Крипипасты"),
+            Some("/app/downloads/Мир Крипипасты"),
+        );
+        assert_eq!(folder, "Мир Крипипасты");
+        assert_ne!(folder, "-1002987670712");
+    }
 }
