@@ -38,11 +38,12 @@ use tgab_app::scheduler::SchedulerConfig;
 use tgab_app::state::AppState;
 use tgab_app::stop::StopControls;
 use tgab_app::upload_worker::UploadWorker;
-use tgab_config::{Settings, load_settings};
+use tgab_config::{ProxyConfig, Settings, load_settings};
 use tgab_store::preferences_repo::PreferencesRepo;
 use tgab_store::settings_repo::SettingsRepo;
 use tgab_store::{Db, is_valid_schema};
 use tgab_telegram::gateway::TelegramGateway;
+use tgab_web::checks::{ConnectionChecks, RealConnectionChecks};
 use tgab_web::debug::{DebugController, FilterReloadHandle};
 use tgab_web::{AppDeps, router as web_router};
 use tracing_appender::non_blocking::WorkerGuard;
@@ -423,14 +424,91 @@ pub fn build_app(
         deps = deps.with_telegram_gateway(gateway);
     }
 
-    let workers = start_workers(&stop_controls, gateway, &db, &settings);
+    let workers = start_workers(&stop_controls, gateway.clone(), &db, &settings);
     reset_boot_status(&state);
+    spawn_boot_status_checks(Arc::clone(&state), settings.clone(), gateway);
 
     WiredApp {
         router: web_router(deps),
         stop_controls,
         shutdown,
         workers,
+    }
+}
+
+/// Seeds the runtime auth/proxy/SFTP/FTPS statuses shortly after boot.
+///
+/// The parity UI renders these statuses in the status block and in the
+/// preview/start banners. The legacy app filled them only while handling an
+/// authorize/start action, so right after a restart a configured proxy and
+/// FTPS were reported as «не используется» until the operator pressed a
+/// check button. The probes run once in the background: the Telegram session
+/// via the gateway, a TCP reachability probe for the proxy and the real
+/// SFTP/FTPS connection checks from [`RealConnectionChecks`].
+fn spawn_boot_status_checks(
+    state: Arc<AppState>,
+    settings: Settings,
+    gateway: Option<Arc<dyn TelegramGateway>>,
+) {
+    tokio::spawn(async move {
+        if let Some(gateway) = gateway {
+            match gateway.is_authorized().await {
+                Ok(true) => state.set_auth_status(true, "Авторизация прошла успешно."),
+                Ok(false) => {}
+                Err(err) => warn!(error = %err, "boot auth status probe failed"),
+            }
+        }
+        if let Some((ok, message)) = probe_proxy(&settings.proxy).await {
+            state.set_proxy_status(true, ok, message);
+        }
+        let checks = RealConnectionChecks::new();
+        if settings.sftp.is_some() {
+            let (ok, message) = checks.validate_sftp(&settings).await;
+            state.set_sftp_status(true, ok, message);
+        }
+        if settings.ftps.is_some() {
+            let (ok, message) = checks.validate_ftps(&settings).await;
+            state.set_ftps_status(true, ok, message);
+        }
+    });
+}
+
+/// TCP reachability probe for the configured proxy, phrased like the legacy
+/// `_validate_proxy` result (`"SOCKS5: подключение установлено (host:port)."`).
+async fn probe_proxy(proxy: &ProxyConfig) -> Option<(bool, String)> {
+    let (label, host, port, detail) = match proxy {
+        ProxyConfig::None => return None,
+        ProxyConfig::Socks5 { host, port, .. } => {
+            ("SOCKS5", host.as_str(), *port, format!("{host}:{port}"))
+        }
+        ProxyConfig::Http { host, port, .. } => {
+            ("HTTP", host.as_str(), *port, format!("{host}:{port}"))
+        }
+        ProxyConfig::MtProxy { endpoint, .. } => (
+            "MTPROXY",
+            endpoint.host.as_str(),
+            endpoint.port,
+            format!(
+                "{}:{}, {}",
+                endpoint.host,
+                endpoint.port,
+                endpoint.kind.as_str()
+            ),
+        ),
+    };
+    let target = format!("{host}:{port}");
+    let probe = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::net::TcpStream::connect(&target),
+    )
+    .await;
+    match probe {
+        Ok(Ok(_stream)) => Some((
+            true,
+            format!("{label}: подключение установлено ({detail})."),
+        )),
+        Ok(Err(err)) => Some((false, format!("{label}: ошибка подключения ({err})."))),
+        Err(_) => Some((false, format!("{label}: ошибка подключения (timeout)."))),
     }
 }
 
